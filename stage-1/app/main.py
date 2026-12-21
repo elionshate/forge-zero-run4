@@ -66,8 +66,41 @@ class H(BaseHTTPRequestHandler):
         self.send(status, err_body(code, msg or code))
 
     def body_bytes(self):
-        n = int(self.headers.get("Content-Length") or 0)
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            try:
+                return self.read_chunked()
+            except (ValueError, OSError):
+                self.close_connection = True
+                return b"\xff"      # not valid JSON -> 422 at the body stage
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
         return self.rfile.read(n) if n > 0 else b""
+
+    def read_chunked(self):
+        out, total = [], 0
+        while True:
+            line = self.rfile.readline(65537)
+            if not line.endswith(b"\n"):
+                raise ValueError("bad chunk header")
+            size = int(line.split(b";")[0].strip(), 16)
+            if size < 0:
+                raise ValueError("bad size")
+            if size == 0:
+                while True:             # trailers up to the blank line
+                    tl = self.rfile.readline(65537)
+                    if tl in (b"\r\n", b"\n", b""):
+                        return b"".join(out)
+            total += size
+            if total > 256 * 1024 * 1024:
+                raise ValueError("too large")
+            chunk = self.rfile.read(size)
+            if len(chunk) != size:
+                raise ValueError("short chunk")
+            out.append(chunk)
+            if self.rfile.readline(3) not in (b"\r\n", b"\n"):
+                raise ValueError("bad chunk end")
 
     def do_GET(self):
         self.handle_req("GET")
