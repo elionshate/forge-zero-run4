@@ -46,3 +46,4 @@ none yet
 S21 (from testsmith list 15,16) Rule 4 with slot sharing: once a non-plain (ecosystem,package,version) takes a slot, further upgrades of that same package to the same version (any deployment) are free and a plan that leaves one out while it closes an exposure violates rule 4 even when slots are used up. A target equal (same version) to the running version is not an upgrade.
 D10 "ecosystem": null → 422. Freeze/yank `day` participates in stale_time and raises highest day on success.
 D11 testsmith-backup independent list merged (reqs-testsmith.md 09f0b84): no other gaps.
+D9 (revised, inspector mandate wins): dashboard markup/style/script are readable files stage-2/app/static/dashboard.html, dashboard.css, dashboard.js; app/dashboard.py only routes and reads them; no markup/CSS/JS as strings in server code; still no external hosts. Inspector screenshots states at 1280 and 375 px into notes/stage-2/screens/.
