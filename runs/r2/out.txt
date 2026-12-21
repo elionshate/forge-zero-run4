@@ -1,0 +1,12 @@
+........................................................................ [ 65%]
+........................................................................ [ 73%]
+........................................................................ [ 80%]
+........................................................................ [ 87%]
+........................................................................ [ 95%]
+...........................................ssss..                        [100%]
+============================= slowest 4 durations =============================
+5.55s setup    tests/test_load.py::test_setup_requests_each_under_1s
+3.66s call     tests/test_planner.py::test_build_plan_fast_at_max_volume[True]
+1.17s call     tests/test_load.py::test_state_and_idempotent_responses_survive_kill_restart
+1.16s call     tests/test_core.py::test_R6_state_and_replays_survive_hard_restart
+981 passed, 4 skipped in 31.40s
