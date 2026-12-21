@@ -76,8 +76,8 @@ def loaded():
         list(ex.map(lambda b: post("/advisories", b, TOK["feed"]), advs))
 
         def do_scan(i):
-            pk = rnd.Random(i).sample(range(N_PKG), PER_DEP)
-            pkgs = [{"package": pkg(p), "version": ver(rnd.Random(i * 1000 + p).randrange(N_VER))} for p in pk]
+            pk = random.Random(i).sample(range(N_PKG), PER_DEP)
+            pkgs = [{"package": pkg(p), "version": ver(random.Random(i * 1000 + p).randrange(N_VER))} for p in pk]
             return post("/deployments/dep-%03d/scans" % i, {"day": 0, "packages": pkgs}, TOK["scanner"])
         list(ex.map(do_scan, range(N_DEP)))
     return True
