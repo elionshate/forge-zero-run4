@@ -517,8 +517,13 @@ def test_S12_different_versions_or_ecosystems_take_separate_slots():
     s, b = plan(10, 3)
     ups = b["plan"]["upgrades"]
     groups = {(u["ecosystem"], u["package"], u["version"]) for u in ups}
-    # all exposures can be closed within 3 slots: heron->2.0 (d1,d2), heron->2.1 (d3), crane->2.0 (d4)
-    assert len(ups) == 4 and len(groups) == 3
+    # every exposure is closed within 3 slots (a plan may use fewer slots by moving d1, d2 and d3 to 2.1)
+    assert len(groups) <= 3
+    by = {(u["deployment_id"], u["ecosystem"]): u["version"] for u in ups}
+    assert set(by) == {("d1", "heron"), ("d2", "heron"), ("d3", "heron"), ("d4", "crane")}
+    assert by[("d3", "heron")] == "2.1"                          # only 2.1 closes both A1 and A2 on d3
+    assert by[("d1", "heron")] in ("2.0", "2.1") and by[("d2", "heron")] in ("2.0", "2.1")
+    assert by[("d4", "crane")] == "2.0"
     s, b = call("POST", "/plans", OPS, {"day": 11, "slots": 2})
     # nothing opens until a scan; day 11 plan repeats the same exposures: at most 2 slots used
     ups = b["plan"]["upgrades"]
