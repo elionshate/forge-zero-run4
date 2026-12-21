@@ -671,3 +671,38 @@ def test_R30_export_import_at_volume_within_10s():
     assert do_import(doc)[0] == 204
     assert time.time() - t < 10
     assert len(exposures(OPS, "?limit=500")["exposures"]) == 500
+
+
+# ---------------------------------------------------------------- chunked request bodies (HTTP hardening)
+def _chunked_post(path, token, body_bytes, chunks=3, key="chunk-key"):
+    import http.client
+    import json as _j
+    from urllib.parse import urlsplit
+    u = urlsplit(os.environ.get("BASE_URL", "http://127.0.0.1:8000"))
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=3)
+    n = max(1, len(body_bytes) // chunks)
+    parts = [body_bytes[i:i + n] for i in range(0, len(body_bytes), n)]
+    c.request("POST", path, body=iter(parts), encode_chunked=True, headers={
+        "Authorization": "Bearer " + token, "Content-Type": "application/json",
+        "Idempotency-Key": key})
+    r = c.getresponse()
+    txt = r.read().decode()
+    c.close()
+    return r.status, (_j.loads(txt) if txt else None)
+
+
+def test_R11_chunked_request_body_is_read():
+    import json as _j
+    body = _j.dumps({"package": "chunky", "version": "1.2.3", "day": 1}).encode()
+    s, b = _chunked_post("/releases", FEED, body)
+    assert s == 201, (s, b)
+    assert b == {"release": {"package": "chunky", "version": "1.2.3", "day": 1}}
+    # same key + same body replays the first response (also over chunked encoding)
+    assert _chunked_post("/releases", FEED, body) == (s, b)
+    err(call("POST", "/releases", FEED, {"package": "chunky", "version": "1.2.3", "day": 2}),
+        409, "already_released")
+
+
+def test_R11_chunked_invalid_json_is_422_not_hang():
+    s, b = _chunked_post("/releases", FEED, b"{not json", key="chunk-bad")
+    assert s == 422 and b["error"]["code"] == "validation_failed"
