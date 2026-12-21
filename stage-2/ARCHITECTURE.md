@@ -50,3 +50,24 @@ sizes (300 deployments, 600 advisories, 180 days) it is 59.9, and the slowest `b
 The worst §2-legal case measured is 180,000 open exposures with 1000 slots, at 0.155 s.
 `bench/equivalence_check.py` checks these results against the first, direct version
 (`bench/planner_v1.py`).
+
+## Planner at stage 2 (X3)
+- `build_plan(day, slots, deployments, releases, advisories, exposures, frozen)` takes packages
+  as `(ecosystem, name)` and versions as the ecosystem's sort keys. Yanked releases are already
+  left out of `releases`. Frozen deployments and those out of window are skipped.
+- Slots: a `plain` upgrade takes one slot. Upgrades of a shared-ecosystem package to one
+  version take one slot together.
+- `baseline` is the stage-2 starting policy, exactly. Once the slots are full, an exposure can
+  still be closed for free by a version already planned for its package, and the walk goes on
+  to the end.
+- `lookahead` (the default) keeps stage 1's gain: the 7-day expected weight closed minus the
+  weight opened.
+  - A shared package's slot is a (package, version) group. Its value is the summed improvement
+    of every deployment it would move.
+  - Deployments that run the same version with the same exposures share one gain curve.
+  - A heap picks the best group or plain upgrade per slot. A group re-scores after each pick,
+    and deployments move to a later pick when it is better for them.
+  - Rule 4 is then filled, joining planned versions for free when they close the exposure.
+- On world_2 the mean score against the baseline is 59.6 over 10 fresh seeds, every seed
+  better. At the largest sizes it is 72.7.
+- Speed: 0.143 s at 180k exposures. Details and per-seed rows are in `notes/stage-2/X3.md`.
