@@ -9,6 +9,7 @@ import threading
 
 from . import domain as D
 from . import validate as V
+from .planner import build_plan
 from .store import State, Deployment, Exposure, Advisory
 from .versions import format_version, parse_version, parse_ranges
 
@@ -27,47 +28,6 @@ def err_body(code, message):
 
 def canon(x):
     return json.dumps(x, sort_keys=True, separators=(",", ":"))
-
-
-def _lazy_planner():
-    try:
-        from .planner import build_plan
-        return build_plan
-    except ImportError:
-        return None
-
-
-def baseline_plan(day, slots, deployments, releases, advisories, exposures):
-    """Fallback: the spec's section 14 policy. releases: {pkg: sorted [vtuple]}; exposures: list of dicts."""
-    from .versions import in_ranges
-    cands = []
-    for e in exposures:
-        dep = deployments[e["deployment_id"]]
-        if day % 7 not in dep.windows:
-            continue
-        adv = advisories[e["advisory_id"]]
-        run = dep.packages.get(adv.package)
-        if run is None:
-            continue
-        fix = next((v for v in releases.get(adv.package, []) if v > run and not in_ranges(v, adv.ranges)), None)
-        if fix is None:
-            continue
-        w = dep.criticality * adv.severity
-        if adv.exploited_day is not None and adv.exploited_day <= day:
-            w *= 10
-        if day > e["fix_by"]:
-            w *= 5
-        cands.append((-w, e["deployment_id"], e["advisory_id"], adv.package, fix))
-    cands.sort()
-    out, seen = [], set()
-    for _, d, _, p, v in cands:
-        if len(out) >= slots:
-            break
-        if (d, p) in seen:
-            continue
-        seen.add((d, p))
-        out.append((d, p, v))
-    return out
 
 
 class Service:
@@ -302,11 +262,10 @@ class Service:
         s = self.state
         if a["day"] in s.plans:
             return []
-        bp = _lazy_planner() or baseline_plan
         releases = {p: sorted(vs) for p, vs in s.releases.items()}
         exposures = [{"deployment_id": e.deployment_id, "advisory_id": e.advisory_id, "fix_by": e.fix_by}
                      for e in s.exposures.values()]
-        ups = bp(a["day"], a["slots"], s.deployments, releases, s.advisories, exposures)
+        ups = build_plan(a["day"], a["slots"], s.deployments, releases, s.advisories, exposures)
         return [[d, p, format_version(v)] for d, p, v in ups]
 
     # ------------------------------------------------------------ reads

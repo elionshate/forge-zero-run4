@@ -127,7 +127,7 @@ class H(BaseHTTPRequestHandler):
             if path == "/_test/import" and method == "POST":
                 SVC.import_doc(parse_json(raw))
                 return self.send(204)
-        except ValueError as e:
+        except (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError) as e:
             return self.fail(422, "validation_failed", str(e))
         return self.fail(404, "not_found", "no such route")
 

@@ -145,7 +145,7 @@ def reset(b):
     for d in b["deployments"]:
         obj(d, ["deployment_id", "team_id", "criticality", "windows"])
         did = ident(d["deployment_id"])
-        if did in deps or d["team_id"] not in teams:
+        if did in deps or ident(d["team_id"]) not in teams:
             raise ValueError("deployment")
         deps[did] = (d["team_id"], criticality(d["criticality"]), windows(d["windows"]))
     return {"teams": teams, "deployments": deps, "feed": b["feed_token"],
