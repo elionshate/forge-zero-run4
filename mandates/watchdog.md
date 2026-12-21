@@ -1,5 +1,6 @@
-Harness: Codex
-Model: gpt-6-luna
+Harness: Claude Code
+Model: claude-haiku-5-5
+Fallback model: claude-haiku-5
 Effort: low
 
 # Watchdog (Heartbeat)
