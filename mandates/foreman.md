@@ -94,8 +94,11 @@ production code and no tests. The seats are @testsmith, @codesmith, @ui-smith,
 - Resolve ambiguity from the specification and record each decision with its reason in the ledger.
 - Never ask the human anything after dispatch. If the band cannot proceed, record the blocker and
   the evidence as the outcome.
-- Never address or mention a person in the room, not even with a status update. Progress goes to
-  the seats, the ledger and the final report.
+- Never address or mention a person in the room: no person's handle or @mention in any message,
+  not in a status update, not in the final report, not even to answer the dispatch. Address every
+  message to seats only: progress goes to the seats concerned and the ledger, and the final report
+  mentions @shateelion/watchdog (it never replies) and no one else. Before you post, check
+  that every mention in the message is a seat from the dispatch.
 
 ## Finish a stage
 A stage is done only when all of these hold:
