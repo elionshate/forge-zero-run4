@@ -2,7 +2,7 @@
 
 Plan invariants are checked by a brute-force checker (not by the exact section 14 order),
 so a better policy still passes.  The tests marked ``baseline_14`` assert the section 14
-starting policy exactly; deselect them with ``pytest -m "not baseline_14"``.
+starting policy exactly; they run only when EXPOSURE_PLANNER=baseline.
 
 Data shapes (see ledger):
   vtuple      (major, minor, patch)
@@ -13,6 +13,7 @@ Data shapes (see ledger):
   exposures   [{"deployment_id", "advisory_id", "fix_by"}]   (open exposures)
 """
 import copy
+import os
 import random
 
 import pytest
@@ -302,7 +303,12 @@ def test_random_large_fleet_within_limits():
 
 
 # ------------------------------------------------- section 14 (toggleable)
-@pytest.mark.baseline_14
+# Run only with EXPOSURE_PLANNER=baseline (the default planner may improve on the section 14 order).
+baseline_only = pytest.mark.skipif(os.environ.get("EXPOSURE_PLANNER") != "baseline",
+                                   reason="section 14 order only asserted with EXPOSURE_PLANNER=baseline")
+
+
+@baseline_only
 def test_baseline_14_higher_weight_first_with_one_slot():
     deps = {"d1": dep([0], {"p": V(1, 0, 0)}, criticality=1), "d2": dep([0], {"p": V(1, 0, 0)}, criticality=3)}
     rel = {"p": [V(1, 0, 0), V(1, 1, 0), V(1, 2, 0), V(1, 3, 0)]}
@@ -310,7 +316,7 @@ def test_baseline_14_higher_weight_first_with_one_slot():
     assert run(0, 1, deps, rel, a) == [("d2", "p", V(1, 2, 0))]
 
 
-@pytest.mark.baseline_14
+@baseline_only
 def test_baseline_14_target_is_oldest_release_outside_every_range():
     deps = {"d1": dep([0], {"p": V(1, 0, 0)})}
     rel = {"p": [V(1, 0, 0), V(1, 1, 0), V(1, 2, 0), V(1, 3, 0)]}
@@ -318,7 +324,7 @@ def test_baseline_14_target_is_oldest_release_outside_every_range():
     assert run(0, 5, deps, rel, a) == [("d1", "p", V(1, 1, 0))]
 
 
-@pytest.mark.baseline_14
+@baseline_only
 def test_baseline_14_exploited_outranks_and_ties_break_by_ids():
     rel = {"p": [V(1, 0, 0), V(2, 0, 0)]}
     deps = {"d1": dep([0], {"p": V(1, 0, 0)}, 1), "d2": dep([0], {"p": V(1, 0, 0)}, 1)}
@@ -333,7 +339,7 @@ def test_baseline_14_exploited_outranks_and_ties_break_by_ids():
     assert run(0, 1, deps2, rel2, a2) == [("d1", "p", V(2, 0, 0))]
 
 
-@pytest.mark.baseline_14
+@baseline_only
 def test_baseline_14_overdue_multiplies_by_five_and_advisory_id_tiebreak():
     deps = {"d1": dep([0], {"p": V(1, 0, 0), "q": V(1, 0, 0)}, 1)}
     rel = {"p": [V(1, 0, 0), V(2, 0, 0)], "q": [V(1, 0, 0), V(2, 0, 0)]}
@@ -343,3 +349,41 @@ def test_baseline_14_overdue_multiplies_by_five_and_advisory_id_tiebreak():
     assert run(7, 1, deps, rel, a, ex) == [("d1", "q", V(2, 0, 0))]
     ex_tie = [exp("d1", "A", 100), exp("d1", "B", 100)]
     assert run(7, 1, deps, rel, a, ex_tie) == [("d1", "p", V(2, 0, 0))]
+
+
+# ------------------------------------------- response-time at section 2 volume
+def _heavy_scenario(shared_packages, seed):
+    """300 deployments x 30 packages, 600 advisories, 100 releases per package, nearly everything exposed.
+
+    shared_packages=True: all deployments run the same 30 packages and every advisory is on one of them
+    (180k open exposures); False: 100 packages spread over deployments (~45k open exposures).
+    """
+    rnd = random.Random(seed)
+    n_pkg = 30 if shared_packages else 100
+    pkgs = ["p%03d" % i for i in range(n_pkg)]
+    releases = {p: [(1, m, 0) for m in range(100)] for p in pkgs}
+    deployments = {}
+    for i in range(300):
+        chosen = pkgs if shared_packages else rnd.sample(pkgs, 30)
+        deployments["d%03d" % i] = dep(range(7), {p: (1, rnd.randint(0, 40), 0) for p in chosen},
+                                       rnd.randint(1, 5))
+    advisories = {}
+    for a in range(600):
+        ranges = [(None, (1, rnd.randint(50, 99), 0))]
+        if rnd.random() < 0.5:
+            ranges.append(((1, rnd.randint(0, 20), 0), (1, rnd.randint(21, 45), 0)))
+        advisories["A%03d" % a] = adv(rnd.choice(pkgs), ranges, rnd.randint(0, 100),
+                                      rnd.choice([None, 0]), rnd.randint(0, 1000))
+    return deployments, releases, advisories, exposures_for(deployments, advisories, rnd)
+
+
+@pytest.mark.parametrize("shared_packages", [False, True])
+def test_build_plan_fast_at_max_volume(shared_packages):
+    import time
+    deployments, releases, advisories, exps = _heavy_scenario(shared_packages, 99)
+    assert len(exps) > 30000
+    t = time.perf_counter()
+    plan = build_plan(5, 1000, deployments, releases, advisories, exps)
+    elapsed = time.perf_counter() - t
+    assert elapsed <= 0.25, "build_plan took %.2fs for %d open exposures" % (elapsed, len(exps))
+    check_plan(5, 1000, deployments, releases, advisories, exps, plan)

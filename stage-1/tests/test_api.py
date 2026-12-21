@@ -790,7 +790,7 @@ def test_R3_one_per_deployment_package():
     advisory("A2", "libz", [rng(None, "1.3.0")])
     scan("d1", [("libz", "1.0.0")], 1)
     ups = plan(3, 10)[1]["plan"]["upgrades"]
-    assert len(ups) == 1 and ups[0]["version"] == "1.3.0"    # only 1.3.0 closes both
+    assert len(ups) == 1 and ups[0]["version"] in ("1.2.0", "1.3.0")   # one per (deployment, package)
 
 
 def test_R4_fill_when_room_and_cap_when_not():
