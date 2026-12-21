@@ -124,13 +124,15 @@ def test_S9_wren_invalid(txt):
 
 
 def test_S9_wren_order_semver_chain():
-    strictly_increasing("wren", ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2",
+    strictly_increasing("wren", ["1.0.0-alpha", "1.0.0-alpha.beta", "1.0.0-alpha.1", "1.0.0-beta", "1.0.0-beta.2",
                                  "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"])
 
 
-def test_S9_wren_numeric_identifier_older_than_alphanumeric():
-    strictly_increasing("wren", ["1.0.0-1", "1.0.0-999999999", "1.0.0-0a", "1.0.0-1a", "1.0.0-a"])
-    strictly_increasing("wren", ["1.0.0-rc.1", "1.0.0-rc.2", "1.0.0-rc.10", "1.0.0-rc.a"])
+def test_S9_wren_numeric_identifier_newer_than_alphanumeric():
+    # spec: "a numeric identifier is newer than an alphanumeric one"
+    strictly_increasing("wren", ["1.0.0-0a", "1.0.0-1a", "1.0.0-a", "1.0.0-a-b", "1.0.0-1", "1.0.0-999999999"])
+    strictly_increasing("wren", ["1.0.0-rc.a", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0-rc.10"])
+    strictly_increasing("wren", ["1.0.0-a-b", "1.0.0-0"])
 
 
 def test_S9_wren_numeric_identifiers_compare_as_numbers():
@@ -150,7 +152,7 @@ def test_S9_wren_shorter_prerelease_prefix_is_older():
 
 
 def test_S9_wren_release_newer_than_any_prerelease_of_same_triple():
-    strictly_increasing("wren", ["0.9.9", "1.0.0-0", "1.0.0-zzzz", "1.0.0", "1.0.1-0", "1.0.1"])
+    strictly_increasing("wren", ["0.9.9", "1.0.0-zzzz", "1.0.0-0", "1.0.0-999999999", "1.0.0", "1.0.1-0", "1.0.1"])
 
 
 def test_S9_wren_major_minor_patch_numeric():
@@ -165,7 +167,7 @@ def test_S7_wren_build_metadata_ignored():
 
 
 def test_S9_wren_numeric_identifier_is_not_the_same_as_alphanumeric_with_zero():
-    strictly_increasing("wren", ["1.0.0-1", "1.0.0-01a"])
+    strictly_increasing("wren", ["1.0.0-01a", "1.0.0-1"])
 
 
 # ------------------------------------------------------------------ heron
