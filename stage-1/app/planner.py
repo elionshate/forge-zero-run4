@@ -78,13 +78,14 @@ def build_plan(day: int, slots: int, deployments: dict, releases: dict, advisori
     service can pass its State's dicts as they are. Nothing passed in is modified.
     """
     strategy = strategy or DEFAULT_STRATEGY
-    deployments, releases, advisories, exposures = _plain(deployments, releases, advisories,
-                                                          exposures)
+    if strategy not in STRATEGIES:
+        raise ValueError(f"unknown strategy {strategy!r}")
+    if slots <= 0:
+        return []
+    deps, index, groups = _prepare(day, deployments, releases, advisories, exposures)
     if strategy == "baseline":
-        return _baseline(day, slots, deployments, releases, advisories, exposures)
-    if strategy == "lookahead":
-        return _lookahead(day, slots, deployments, releases, advisories, exposures)
-    raise ValueError(f"unknown strategy {strategy!r}")
+        return _baseline(day, slots, deps, index, groups)
+    return _lookahead(day, slots, deps, index, groups)
 
 
 def _get(record, name, default=None):
@@ -93,67 +94,145 @@ def _get(record, name, default=None):
     return getattr(record, name, default)
 
 
-def _plain(deployments, releases, advisories, exposures):
-    """The inputs as the plain dicts the strategies read."""
-    deps = {i: {"criticality": _get(d, "criticality"), "windows": _get(d, "windows"),
-                "packages": _get(d, "packages") or {}} for i, d in deployments.items()}
-    rels = {p: sorted(vs) for p, vs in releases.items()}
-    advs = {i: {"package": _get(a, "package"),
-                "ranges": [tuple(r) for r in _get(a, "ranges")],
-                "severity": _get(a, "severity"), "likelihood": _get(a, "likelihood", 0),
-                "exploited_day": _get(a, "exploited_day"),
-                "published_day": _get(a, "published_day")} for i, a in advisories.items()}
+# --- shared preparation ----------------------------------------------------------------
+
+class _Package:  # pylint: disable=too-few-public-methods
+    """A package's sorted releases and, per advisory of it, the release indexes inside the
+    advisory's ranges as sorted disjoint half-open intervals [lo, hi)."""
+    __slots__ = ("releases", "intervals")
+
+    def __init__(self, releases):
+        self.releases = releases
+        self.intervals: dict = {}     # advisory id -> [(lo, hi)]
+
+    def add(self, advisory_id, ranges):
+        rel = self.releases
+        spans = []
+        for introduced, fixed in ranges:
+            lo = 0 if introduced is None else bisect.bisect_left(rel, tuple(introduced))
+            hi = len(rel) if fixed is None else bisect.bisect_left(rel, tuple(fixed))
+            if lo < hi:
+                spans.append((lo, hi))
+        spans.sort()
+        merged = []
+        for lo, hi in spans:
+            if merged and lo <= merged[-1][1]:
+                if hi > merged[-1][1]:
+                    merged[-1] = (merged[-1][0], hi)
+            else:
+                merged.append((lo, hi))
+        self.intervals[advisory_id] = merged
+
+
+def _first_outside(spans, start: int) -> int:
+    """The lowest release index >= `start` outside `spans` (may equal the release count)."""
+    i = start
+    for lo, hi in spans:
+        if hi <= i:
+            continue
+        if lo > i:
+            break
+        i = hi
+    return i
+
+
+def _prepare(day, deployments, releases, advisories, exposures):  # pylint: disable=too-many-locals
+    """In-window deployments {id: (criticality, packages)}, per-package indexes with the
+    advisories as plain dicts, and the in-window open exposures grouped by what one upgrade
+    can touch: {(deployment_id, package): (start, [(advisory_id, fix_by)])}, where `start`
+    is the index of the first release newer than the running version."""
+    deps = {}
+    for i, d in deployments.items():
+        if in_window(day, _get(d, "windows")):
+            deps[i] = (_get(d, "criticality"), _get(d, "packages") or {})
+    index = {}
+    advs = {}
+    for advisory_id, a in advisories.items():
+        package = _get(a, "package")
+        pkg = index.get(package)
+        if pkg is None:
+            pkg = index[package] = _Package(sorted(releases.get(package, ())))
+        pkg.add(advisory_id, _get(a, "ranges"))
+        advs[advisory_id] = {"package": package, "severity": _get(a, "severity"),
+                             "likelihood": _get(a, "likelihood", 0),
+                             "exploited_day": _get(a, "exploited_day"),
+                             "published_day": _get(a, "published_day")}
+    package_of = {advisory_id: a["package"] for advisory_id, a in advs.items()}
     rows = exposures.values() if isinstance(exposures, dict) else exposures
-    exps = [{"deployment_id": _get(e, "deployment_id"), "advisory_id": _get(e, "advisory_id"),
-             "fix_by": _get(e, "fix_by")} for e in rows]
-    return deps, rels, advs, exps
+    groups: dict = {}
+    starts: dict = {}
+    for e in rows:
+        if isinstance(e, dict):
+            deployment_id, advisory_id, fix_by = e["deployment_id"], e["advisory_id"], e["fix_by"]
+        else:
+            deployment_id, advisory_id, fix_by = e.deployment_id, e.advisory_id, e.fix_by
+        package = package_of[advisory_id]
+        key = (deployment_id, package)
+        group = groups.get(key, _NEW)
+        if group is _NEW:
+            d = deps.get(deployment_id)
+            running = None if d is None else d[1].get(package)
+            if running is None:
+                group = groups[key] = None
+            else:
+                at = (package, running)
+                start = starts.get(at)
+                if start is None:
+                    start = starts[at] = bisect.bisect_right(index[package].releases,
+                                                             tuple(running))
+                group = groups[key] = (start, [])
+        if group is not None:
+            group[1].append((advisory_id, fix_by))
+    groups = {key: group for key, group in groups.items() if group is not None}
+    return deps, (index, advs), groups
+
+
+_NEW = object()
 
 
 # --- §14 -------------------------------------------------------------------------------
 
-def _closers(running: Version, newer: list, ranges) -> list:
-    return [v for v in newer if not inside(v, ranges)] if newer else []
-
-
-def _baseline(day, slots, deployments, releases, advisories, exposures) -> list:  # pylint: disable=too-many-arguments,too-many-locals
+def _baseline(day, slots, deps, index, groups) -> list:  # pylint: disable=too-many-locals
     """§14 exactly: rank closable in-window exposures by weight, then deployment, then
-    advisory; give each (deployment, package) not yet planned the oldest newer closer."""
-    if slots <= 0:
-        return []
+    advisory; give each (deployment, package) not yet planned the oldest newer closer.
+
+    Walking that ranked list, a (deployment, package) is planned at its first (best-ranked)
+    exposure, so keeping each pair's best exposure and sorting the pairs is the same plan."""
+    packages, advs = index
     ranked = []
-    for e in exposures:
-        deployment_id, advisory_id = e["deployment_id"], e["advisory_id"]
-        d = deployments[deployment_id]
-        if not in_window(day, d["windows"]):
-            continue
-        a = advisories[advisory_id]
-        package = a["package"]
-        running = d["packages"].get(package)
-        if running is None:
-            continue
-        closers = _closers(running, _newer(releases.get(package, ()), running), a["ranges"])
-        if not closers:
-            continue
-        w = weight(d["criticality"], a["severity"], a["exploited_day"], day, e["fix_by"])
-        ranked.append((-w, deployment_id, advisory_id, package, closers[0]))
+    firsts: dict = {}
+    for (deployment_id, package), (start, held) in groups.items():
+        pkg = packages[package]
+        count = len(pkg.releases)
+        criticality = deps[deployment_id][0]
+        best = None
+        for advisory_id, fix_by in held:
+            key = (advisory_id, start)
+            target = firsts.get(key)
+            if target is None:
+                target = firsts[key] = _first_outside(pkg.intervals[advisory_id], start)
+            if target >= count:
+                continue
+            a = advs[advisory_id]
+            rank = (-weight(criticality, a["severity"], a["exploited_day"], day, fix_by),
+                    deployment_id, advisory_id)
+            if best is None or rank < best[0]:
+                best = (rank, target)
+        if best is not None:
+            ranked.append((best[0], package, pkg.releases[best[1]]))
     ranked.sort()
-    plan, done = [], set()
-    for _, deployment_id, _, package, target in ranked:
-        if (deployment_id, package) in done:
-            continue
-        done.add((deployment_id, package))
-        plan.append((deployment_id, package, target))
-        if len(plan) >= slots:
-            break
-    return plan
+    return [(rank[1], package, target) for rank, package, target in ranked[:slots]]
 
 
 # --- lookahead ---------------------------------------------------------------------
 
+SCALE = 1000   # expected weights are compared as integers in thousandths
+
+
 def _exploit_chance(a: dict, day: int) -> float:
     """The chance an advisory not yet flagged is exploited later, given it was not by `day`:
     likelihood per mille, exploitation an exponential delay after publication."""
-    p = a.get("likelihood", 0) / 1000
+    p = (a.get("likelihood") or 0) / 1000
     published = a.get("published_day")
     if published is None or p <= 0:
         return p
@@ -182,59 +261,99 @@ def _expected_weight(criticality, a, day, horizon_days, fix_by) -> float:
     return total
 
 
-def _lookahead(day, slots, deployments, releases, advisories, exposures) -> list:  # pylint: disable=too-many-arguments,too-many-locals
+def _lookahead(day, slots, deps, index, groups) -> list:  # pylint: disable=too-many-locals
     """Greedy by saved loss per slot. Each (deployment, package) in window with a closable
     open exposure is one candidate; its target is the newer released version that maximises
     (expected weight over HORIZON_DAYS of exposures it closes) minus (expected weight of
-    known advisories it would newly expose), newest on a tie."""
-    if slots <= 0:
-        return []
-    by_package: dict = {}
-    for advisory_id, a in advisories.items():
-        by_package.setdefault(a["package"], []).append(advisory_id)
-    groups: dict = {}
-    for e in exposures:
-        d = deployments[e["deployment_id"]]
-        if not in_window(day, d["windows"]):
-            continue
-        package = advisories[e["advisory_id"]]["package"]
-        if package not in d["packages"]:
-            continue
-        groups.setdefault((e["deployment_id"], package), []).append(e)
+    known advisories it would newly expose), newest on a tie.
 
+    Criticality multiplies every term, so a candidate's best version does not depend on it:
+    the choice is made at criticality 1, cached by (package, start, held exposures), and the
+    candidate's value is criticality times that choice's gain."""
+    packages, advs = index
+    # only whether each horizon day is past fix-by matters, so clamp fix-by to the horizon
+    low, high = day - 1, day + HORIZON_DAYS - 1
+    unit: dict = {}
+
+    def held_cost(advisory_id, fix_by):
+        key = (advisory_id, fix_by)
+        cost = unit.get(key)
+        if cost is None:
+            cost = unit[key] = round(SCALE * _expected_weight(
+                1, advs[advisory_id], day, HORIZON_DAYS, fix_by))
+        return cost
+
+    def new_cost(advisory_id):
+        return held_cost(advisory_id, min(high, day + _days_to_fix(advs[advisory_id]["severity"])))
+
+    choices: dict = {}
     candidates = []
-    for (deployment_id, package), group in groups.items():
-        d = deployments[deployment_id]
-        running = d["packages"][package]
-        newer = _newer(releases.get(package, ()), running)
-        if not newer:
+    for (deployment_id, package), (start, held) in groups.items():
+        pkg = packages[package]
+        if start >= len(pkg.releases):
             continue
-        crit = d["criticality"]
-        held = {e["advisory_id"] for e in group}
-        costs = {e["advisory_id"]: _expected_weight(crit, advisories[e["advisory_id"]], day,
-                                                    HORIZON_DAYS, e["fix_by"]) for e in group}
-        best = None
-        for v in newer:
-            closed = [aid for aid in sorted(held) if not inside(v, advisories[aid]["ranges"])]
-            if not closed:
-                continue
-            gain = sum(costs[aid] for aid in closed)
-            for aid in by_package.get(package, ()):
-                if aid in held:
-                    continue
-                a = advisories[aid]
-                if inside(v, a["ranges"]):
-                    # a new exposure, opened today with a fresh fix-by
-                    gain -= _expected_weight(crit, a, day, HORIZON_DAYS,
-                                             day + _days_to_fix(a["severity"]))
-            key = (gain, v)
-            if best is None or key > best[0]:
-                best = (key, v)
-        if best is None:
+        held = sorted((advisory_id, low if fix_by < low else high if fix_by > high else fix_by)
+                      for advisory_id, fix_by in held)
+        key = (package, start, tuple(held))
+        choice = choices.get(key)
+        if choice is None:
+            choice = choices[key] = _choose(pkg, start, held, held_cost, new_cost)
+        if choice is None:
             continue
-        candidates.append((-best[0][0], deployment_id, package, best[1]))
+        gain, target = choice
+        candidates.append((-deps[deployment_id][0] * gain, deployment_id, package,
+                           pkg.releases[target]))
     candidates.sort()
     return [(deployment_id, package, v) for _, deployment_id, package, v in candidates[:slots]]
+
+
+def _choose(pkg, start, held, held_cost, new_cost):  # pylint: disable=too-many-locals
+    """(gain, release index) of the best target at criticality 1, or None if no newer
+    release closes any held exposure. Gain at index i is (cost of all held exposures) minus
+    the cost of every advisory whose ranges contain i: a held one stays open, any other
+    opens. Between interval boundaries the advisories containing i do not change, so only the
+    newest index of each such segment is a candidate (newest wins a tie)."""
+    count = len(pkg.releases)
+    held_ids = {}
+    total = 0
+    for advisory_id, fix_by in held:
+        cost = held_cost(advisory_id, fix_by)
+        held_ids[advisory_id] = cost
+        total += cost
+    delta: dict = {}      # index -> (cost change, held-count change)
+    for advisory_id, spans in pkg.intervals.items():
+        if advisory_id in held_ids:
+            cost, n = held_ids[advisory_id], 1
+        else:
+            cost, n = None, 0
+        for lo, hi in spans:
+            if hi <= start:
+                continue
+            if cost is None:
+                cost = new_cost(advisory_id)
+            lo = max(lo, start)
+            c, k = delta.get(lo, (0, 0))
+            delta[lo] = (c + cost, k + n)
+            if hi < count:
+                c, k = delta.get(hi, (0, 0))
+                delta[hi] = (c - cost, k - n)
+    bounds = sorted(delta)
+    if not bounds or bounds[0] != start:
+        bounds.insert(0, start)
+    bounds.append(count)
+    best = None
+    active = inside_held = 0
+    need = len(held_ids)
+    for b, nxt in zip(bounds, bounds[1:]):
+        c, k = delta.get(b, (0, 0))
+        active += c
+        inside_held += k
+        if inside_held >= need:
+            continue          # closes nothing
+        candidate = (total - active, nxt - 1)
+        if best is None or candidate > best:
+            best = candidate
+    return best
 
 
 def _days_to_fix(severity: int) -> int:
