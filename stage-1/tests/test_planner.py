@@ -2,7 +2,7 @@
 
 Plan invariants are checked by a brute-force checker (not by the exact section 14 order),
 so a better policy still passes.  The tests marked ``baseline_14`` assert the section 14
-starting policy exactly; deselect them with ``pytest -m "not baseline_14"``.
+starting policy exactly; they run only when EXPOSURE_PLANNER=baseline.
 
 Data shapes (see ledger):
   vtuple      (major, minor, patch)
@@ -13,6 +13,7 @@ Data shapes (see ledger):
   exposures   [{"deployment_id", "advisory_id", "fix_by"}]   (open exposures)
 """
 import copy
+import os
 import random
 
 import pytest
@@ -302,7 +303,12 @@ def test_random_large_fleet_within_limits():
 
 
 # ------------------------------------------------- section 14 (toggleable)
-@pytest.mark.baseline_14
+# Run only with EXPOSURE_PLANNER=baseline (the default planner may improve on the section 14 order).
+baseline_only = pytest.mark.skipif(os.environ.get("EXPOSURE_PLANNER") != "baseline",
+                                   reason="section 14 order only asserted with EXPOSURE_PLANNER=baseline")
+
+
+@baseline_only
 def test_baseline_14_higher_weight_first_with_one_slot():
     deps = {"d1": dep([0], {"p": V(1, 0, 0)}, criticality=1), "d2": dep([0], {"p": V(1, 0, 0)}, criticality=3)}
     rel = {"p": [V(1, 0, 0), V(1, 1, 0), V(1, 2, 0), V(1, 3, 0)]}
@@ -310,7 +316,7 @@ def test_baseline_14_higher_weight_first_with_one_slot():
     assert run(0, 1, deps, rel, a) == [("d2", "p", V(1, 2, 0))]
 
 
-@pytest.mark.baseline_14
+@baseline_only
 def test_baseline_14_target_is_oldest_release_outside_every_range():
     deps = {"d1": dep([0], {"p": V(1, 0, 0)})}
     rel = {"p": [V(1, 0, 0), V(1, 1, 0), V(1, 2, 0), V(1, 3, 0)]}
@@ -318,7 +324,7 @@ def test_baseline_14_target_is_oldest_release_outside_every_range():
     assert run(0, 5, deps, rel, a) == [("d1", "p", V(1, 1, 0))]
 
 
-@pytest.mark.baseline_14
+@baseline_only
 def test_baseline_14_exploited_outranks_and_ties_break_by_ids():
     rel = {"p": [V(1, 0, 0), V(2, 0, 0)]}
     deps = {"d1": dep([0], {"p": V(1, 0, 0)}, 1), "d2": dep([0], {"p": V(1, 0, 0)}, 1)}
@@ -333,7 +339,7 @@ def test_baseline_14_exploited_outranks_and_ties_break_by_ids():
     assert run(0, 1, deps2, rel2, a2) == [("d1", "p", V(2, 0, 0))]
 
 
-@pytest.mark.baseline_14
+@baseline_only
 def test_baseline_14_overdue_multiplies_by_five_and_advisory_id_tiebreak():
     deps = {"d1": dep([0], {"p": V(1, 0, 0), "q": V(1, 0, 0)}, 1)}
     rel = {"p": [V(1, 0, 0), V(2, 0, 0)], "q": [V(1, 0, 0), V(2, 0, 0)]}
