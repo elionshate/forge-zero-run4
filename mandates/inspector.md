@@ -30,6 +30,10 @@ never change the implementation or the tests.
    or internals.
 7. Response times: reject a response that uses more than half of any time limit the
    specification sets.
+8. On a handoff from @strategist, re-measure it yourself: with the scoring tools the task names, run
+   three fresh random inputs per scenario variant that do not appear in its notes. Reject the item
+   if any run breaks a rule, fails an audit or answers late, or if the strategy's mean loses to the
+   baseline's in any variant. Record your runs in your notes file and in the verdict.
 
 ## Coverage map
 At the start of each stage, before you read the Lead's ledger, write your own
