@@ -36,3 +36,17 @@ per seed are in `notes/stage-1/W3.md`. On 12 fresh seeds (301-312) the mean quar
 against the baseline is 48.8, with every seed better (41.1 to 55.7). At spec §2's largest
 sizes (300 deployments, 600 advisories, 180 days) it is 59.9, and the slowest `build_plan` is
 18 ms.
+
+**Speed.** `build_plan` never tests a version against ranges one by one.
+- Per package, each advisory's ranges become merged intervals of release indexes, found by
+  bisect. Exposures are grouped by (deployment, package) in one pass.
+- §14 needs the oldest closer: jump over the advisory's intervals from the first newer index.
+- Lookahead only needs the newest index of each segment between interval boundaries. Its gain
+  is (held cost) minus (cost of every advisory whose intervals cover the segment), as exact
+  integers.
+- Criticality scales every term, so each choice is cached by (package, start, held
+  exposures).
+
+The worst §2-legal case measured is 180,000 open exposures with 1000 slots, at 0.155 s.
+`bench/equivalence_check.py` checks these results against the first, direct version
+(`bench/planner_v1.py`).
