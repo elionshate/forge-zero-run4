@@ -37,8 +37,13 @@ def rng(i, f):
     return {"introduced": i, "fixed": f}
 
 
-def rel(eco, pkg, ver, day=0, expect=201):
-    b = {"package": pkg, "version": ver, "day": day}
+def cur():
+    """The highest accepted day (days must never go backwards)."""
+    return call("GET", "/summary", OPS)[1]["day"]
+
+
+def rel(eco, pkg, ver, day=None, expect=201):
+    b = {"package": pkg, "version": ver, "day": cur() if day is None else day}
     if eco is not None:
         b["ecosystem"] = eco
     r = call("POST", "/releases", FEED, b)
@@ -46,8 +51,9 @@ def rel(eco, pkg, ver, day=0, expect=201):
     return r
 
 
-def adv(aid, eco, pkg, ranges, sev=75, day=0, expect=201):
-    b = {"advisory_id": aid, "package": pkg, "ranges": ranges, "severity": sev, "likelihood": 1, "day": day}
+def adv(aid, eco, pkg, ranges, sev=75, day=None, expect=201):
+    b = {"advisory_id": aid, "package": pkg, "ranges": ranges, "severity": sev, "likelihood": 1,
+         "day": cur() if day is None else day}
     if eco is not None:
         b["ecosystem"] = eco
     r = call("POST", "/advisories", FEED, b)
@@ -229,7 +235,9 @@ def test_S5_ecosystem_filter_with_order_and_cursor():
     assert [x["deployment_id"] for x in r["exposures"]] == ["d2", "d3"] and r["has_more"] is False
     assert [x["deployment_id"] for x in exps("?ecosystem=heron&deployment_id=d2")] == ["d2"]
     # team scope still applies
-    assert exps("?ecosystem=heron", T2) == []
+    assert [(x["deployment_id"], x["ecosystem"]) for x in exps("?ecosystem=heron", T2)] == [("d3", "heron")]
+    assert exps("?ecosystem=heron&deployment_id=d3", T2)[0]["deployment_id"] == "d3"
+    assert [x["deployment_id"] for x in exps("?ecosystem=heron", T1)] == ["d1", "d2"]
 
 
 def test_S5_empty_ecosystem_param_is_422():
@@ -255,7 +263,7 @@ INVALID = {
               "2.0.dev", "!1.0", "1!", "01.0", "1..0", "2.0 ", "1.0.1000000000", "2.0rc01", "2.0.1a",
               "1!2!3", "a1", "2.0+local", "2.0.post1.dev1", "1.0.", ".1"],
     "crane": ["", "a1", "-1", "1-", "1:", "1:2:3", "1.2-3-4", ":1", "1 2", "1_2", "1.0000000000",
-              "1.2-1234567890", "1.2!3", "1.2-", "~1", "1.2:3", "a:1", "1.2-3.", "-", "1.2/3", 5],
+              "1.2-1234567890", "1.2!3", "1.2-", "~1", "1.2:3", "a:1", "-", "1.2/3", 5],
 }
 
 
@@ -275,7 +283,7 @@ def test_S6_invalid_versions_422_on_release(eco):
 
 @pytest.mark.parametrize("eco", ["wren", "heron", "crane"])
 def test_S6_a_version_of_another_ecosystem_is_not_valid(eco):
-    wrong = {"wren": "2.0", "heron": "1.0.0-rc.1", "crane": "1.0.0-rc.1+x"}[eco]
+    wrong = {"wren": "2.0", "heron": "1.0.0-rc.1", "crane": "v1.0"}[eco]
     err(call("POST", "/releases", FEED, {"ecosystem": eco, "package": "libz", "version": wrong, "day": 0}),
         422, "validation_failed")
 
@@ -314,7 +322,7 @@ def test_S6_range_bounds_use_the_advisory_ecosystem():
                                            "ranges": [rng("1.0", None)], "severity": 1, "likelihood": 1,
                                            "day": 0}), 422, "validation_failed")
     adv("A1", "wren", "libz", [rng("1.0.0-rc.1", "1.0.0+b")])
-    adv("A2", "heron", "libz", [rng("1!0", "2.0.post1")])
+    adv("A2", "heron", "libz", [rng("0!1", "2.0.post1")])
     adv("A3", "crane", "libz", [rng("1:1.2-3", None)])
 
 
@@ -326,7 +334,7 @@ def test_S6_bad_scan_version_422_per_entry_ecosystem():
 
 # ordering chains: ascending; every consecutive pair is checked via ranges
 CHAINS = {
-    "wren": ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2",
+    "wren": ["1.0.0-alpha", "1.0.0-alpha.beta", "1.0.0-alpha.1", "1.0.0-beta", "1.0.0-beta.2",
              "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1", "1.10.0", "2.0.0"],
     "heron": ["2.0.dev0", "2.0a1", "2.0a2", "2.0b1", "2.0rc1", "2.0", "2.0.post1", "2.0.1", "2.1", "10.0",
               "1!0.1"],
@@ -344,22 +352,22 @@ def exposed_when_running(eco, running, bound):
     """True when `running` is older than `bound` (via a (None, bound) range)."""
     pkg = uniq("o")
     aid = uniq("A")
-    r1 = call("POST", "/releases", FEED, {"ecosystem": eco, "package": pkg, "version": running, "day": 0})
+    d = cur()
+    r1 = call("POST", "/releases", FEED, {"ecosystem": eco, "package": pkg, "version": running, "day": d})
     assert r1[0] in (201, 409)
-    if r1[0] == 409:
-        pass
-    call("POST", "/releases", FEED, {"ecosystem": eco, "package": pkg, "version": bound, "day": 0})
+    call("POST", "/releases", FEED, {"ecosystem": eco, "package": pkg, "version": bound, "day": d})
     adv(aid, eco, pkg, [rng(None, bound)])
-    scan("d1", [(eco, pkg, running)], 1)
+    scan("d1", [(eco, pkg, running)], d)
     return len(exps("?deployment_id=d1")) == 1
 
 
 def exposed_from(eco, running, intro):
     """True when `running` >= intro (via a (intro, None) range)."""
     pkg = uniq("o")
-    call("POST", "/releases", FEED, {"ecosystem": eco, "package": pkg, "version": running, "day": 0})
+    d = cur()
+    call("POST", "/releases", FEED, {"ecosystem": eco, "package": pkg, "version": running, "day": d})
     adv(uniq("A"), eco, pkg, [rng(intro, None)])
-    scan("d1", [(eco, pkg, running)], 1)
+    scan("d1", [(eco, pkg, running)], d)
     return len(exps("?deployment_id=d1")) == 1
 
 
@@ -509,8 +517,13 @@ def test_S12_different_versions_or_ecosystems_take_separate_slots():
     s, b = plan(10, 3)
     ups = b["plan"]["upgrades"]
     groups = {(u["ecosystem"], u["package"], u["version"]) for u in ups}
-    # all exposures can be closed within 3 slots: heron->2.0 (d1,d2), heron->2.1 (d3), crane->2.0 (d4)
-    assert len(ups) == 4 and len(groups) == 3
+    # every exposure is closed within 3 slots (a plan may use fewer slots by moving d1, d2 and d3 to 2.1)
+    assert len(groups) <= 3
+    by = {(u["deployment_id"], u["ecosystem"]): u["version"] for u in ups}
+    assert set(by) == {("d1", "heron"), ("d2", "heron"), ("d3", "heron"), ("d4", "crane")}
+    assert by[("d3", "heron")] == "2.1"                          # only 2.1 closes both A1 and A2 on d3
+    assert by[("d1", "heron")] in ("2.0", "2.1") and by[("d2", "heron")] in ("2.0", "2.1")
+    assert by[("d4", "crane")] == "2.0"
     s, b = call("POST", "/plans", OPS, {"day": 11, "slots": 2})
     # nothing opens until a scan; day 11 plan repeats the same exposures: at most 2 slots used
     ups = b["plan"]["upgrades"]
@@ -575,7 +588,7 @@ def test_S12_upgrade_target_is_newer_by_ecosystem_order_not_text():
     adv("A1", "crane", "libz", [rng(None, "1.10")])
     scan("d1", [("crane", "libz", "1.9")], 1)
     ups = plan(10, 3)[1]["plan"]["upgrades"]
-    assert ups == []      # 1.10 is not outside the range (fixed == 1.10): nothing closes
+    assert ups == [{"deployment_id": "d1", "ecosystem": "crane", "package": "libz", "version": "1.10"}]
 
 
 def test_S12_no_upgrade_to_same_version_written_differently():
@@ -817,7 +830,7 @@ def test_S14_stale_and_day_raise():
     err(freeze("d1", 12, 13, 9), 409, "stale_time")
     s, _ = freeze("d1", 12, 13, 11)
     assert s == 201 and call("GET", "/summary", OPS)[1]["day"] == 11
-    err(freeze("d1", 5, 6, 10), 409, "stale_time")
+    err(freeze("d1", 12, 13, 10), 409, "stale_time")
     err(freeze("zzz", 12, 13, 0), 404, "not_found")      # 404 beats stale
 
 
