@@ -152,7 +152,7 @@ def test_plan_idempotent_repeat_does_not_conflict():
 def test_advisory_created_and_get():
     ranges = [rng("1.0.0", "1.2.0"), rng(None, "0.5.0")]
     s, b = advisory("A1", "libz", ranges, 75, 120, 3)
-    expect = {"advisory_id": "A1", "package": "libz", "ranges": ranges, "severity": 75, "likelihood": 120,
+    expect = {"advisory_id": "A1", "ecosystem": "plain", "package": "libz", "ranges": ranges, "severity": 75, "likelihood": 120,
               "published_day": 3, "exploited_day": None}
     assert (s, b) == (201, {"advisory": expect})
     assert call("GET", "/advisories/A1", token=TOK["ops"]) == (200, {"advisory": expect})

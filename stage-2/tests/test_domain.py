@@ -14,16 +14,16 @@ def mk(deps=None):
 
 def release(s, pkg, *vs, day=0):
     for v in vs:
-        D.apply_release(s, pkg, V1(v), day)
+        D.apply_release(s, "plain", pkg, V.parse("plain", v), v, day)
 
 
 def adv(s, aid, pkg="libz", ranges=((None, "1.2.0"),), sev=75, lik=100, day=0):
-    rs = [(V1(a) if a else None, V1(b) if b else None) for a, b in ranges]
-    return D.apply_advisory(s, aid, pkg, rs, sev, lik, day)
+    rs = [V.parse_range("plain", {"introduced": a, "fixed": b}) for a, b in ranges]
+    return D.apply_advisory(s, aid, "plain", pkg, rs, sev, lik, day)
 
 
 def scan(s, dep, pkgs, day):
-    return D.apply_scan(s, dep, [(p, V1(v)) for p, v in pkgs], day)
+    return D.apply_scan(s, dep, [("plain", p, V.parse("plain", v), v) for p, v in pkgs], day)
 
 
 def err(fn, *a, **k):
@@ -58,18 +58,18 @@ def test_R8_format_roundtrip():
 
 
 def test_R9_in_range_semantics():
-    r = V.parse_range({"introduced": "1.0.0", "fixed": "1.2.0"})
+    r = V.parse_range("plain", {"introduced": "1.0.0", "fixed": "1.2.0"})
     assert V.in_range(V1("1.0.0"), r)
     assert V.in_range(V1("1.1.9"), r)
     assert not V.in_range(V1("1.2.0"), r)
     assert not V.in_range(V1("0.9.9"), r)
-    assert V.in_range(V1("1.10.0"), V.parse_range({"introduced": "1.9.0", "fixed": None}))
-    assert V.in_range(V1("0.0.0"), V.parse_range({"introduced": None, "fixed": "0.0.1"}))
-    assert V.in_range(V1("999.0.0"), V.parse_range({"introduced": None, "fixed": None}))
+    assert V.in_range(V1("1.10.0"), V.parse_range("plain", {"introduced": "1.9.0", "fixed": None}))
+    assert V.in_range(V1("0.0.0"), V.parse_range("plain", {"introduced": None, "fixed": "0.0.1"}))
+    assert V.in_range(V1("999.0.0"), V.parse_range("plain", {"introduced": None, "fixed": None}))
 
 
 def test_R9_in_ranges_any():
-    rs = V.parse_ranges([{"introduced": "1.0.0", "fixed": "1.1.0"}, {"introduced": "2.0.0", "fixed": None}])
+    rs = V.parse_ranges("plain", [{"introduced": "1.0.0", "fixed": "1.1.0"}, {"introduced": "2.0.0", "fixed": None}])
     assert V.in_ranges(V1("1.0.5"), rs)
     assert not V.in_ranges(V1("1.5.0"), rs)
     assert V.in_ranges(V1("3.0.0"), rs)
@@ -87,15 +87,15 @@ def test_R9_in_ranges_any():
 ])
 def test_R9_bad_range(bad):
     with pytest.raises(ValueError):
-        V.parse_range(bad)
+        V.parse_range("plain", bad)
 
 
 def test_R9_ranges_count_limits():
     ok = {"introduced": None, "fixed": "1.0.0"}
-    assert len(V.parse_ranges([ok] * 10)) == 10
+    assert len(V.parse_ranges("plain", [ok] * 10)) == 10
     for bad in ([], [ok] * 11, "x", None, {}):
         with pytest.raises(ValueError):
-            V.parse_ranges(bad)
+            V.parse_ranges("plain", bad)
 
 
 # ---------------- fix_by (R22) ----------------
@@ -108,19 +108,19 @@ def test_R22_fix_by_buckets(sev, add):
 # ---------------- releases (R16) ----------------
 def test_R16_release_and_duplicate():
     s = mk()
-    assert D.apply_release(s, "libz", V1("1.2.0"), 0) == {"package": "libz", "version": "1.2.0", "day": 0}
-    assert D.apply_release(s, "libz", V1("1.10.0"), 2)["version"] == "1.10.0"
-    e = err(D.apply_release, s, "libz", V1("1.2.0"), 5)
+    assert D.apply_release(s, "plain", "libz", V1("1.2.0"), "1.2.0", 0) == {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0}
+    assert D.apply_release(s, "plain", "libz", V1("1.10.0"), "1.10.0", 2)["version"] == "1.10.0"
+    e = err(D.apply_release, s, "plain", "libz", V1("1.2.0"), "1.2.0", 5)
     assert (e.status, e.code) == (409, "already_released")
-    assert V1("1.2.0") in s.releases["libz"]
-    assert len(s.releases["libz"]) == 2
+    assert V1("1.2.0") in s.releases[("plain", "libz")]
+    assert len(s.releases[("plain", "libz")]) == 2
 
 
 # ---------------- advisories (R17, R18) ----------------
 def test_R17_advisory_view_and_duplicate():
     s = mk()
     a = adv(s, "A1", ranges=(("1.0.0", "1.2.0"),), sev=75, lik=120, day=3)
-    assert a == {"advisory_id": "A1", "package": "libz",
+    assert a == {"advisory_id": "A1", "ecosystem": "plain", "package": "libz",
                  "ranges": [{"introduced": "1.0.0", "fixed": "1.2.0"}],
                  "severity": 75, "likelihood": 120, "published_day": 3, "exploited_day": None}
     e = err(adv, s, "A1")
@@ -164,10 +164,10 @@ def test_R19_scan_replaces_and_sorts_packages():
     release(s, "libz", "1.0.0", "1.2.0")
     release(s, "abc", "0.1.0")
     out = scan(s, "d1", [("libz", "1.0.0"), ("abc", "0.1.0")], 4)
-    assert out["packages"] == [{"package": "abc", "version": "0.1.0"}, {"package": "libz", "version": "1.0.0"}]
+    assert out["packages"] == [{"ecosystem": "plain", "package": "abc", "version": "0.1.0"}, {"ecosystem": "plain", "package": "libz", "version": "1.0.0"}]
     assert out["last_scan_day"] == 4
     out = scan(s, "d1", [("libz", "1.2.0")], 5)
-    assert out["packages"] == [{"package": "libz", "version": "1.2.0"}] and out["last_scan_day"] == 5
+    assert out["packages"] == [{"ecosystem": "plain", "package": "libz", "version": "1.2.0"}] and out["last_scan_day"] == 5
     out = scan(s, "d1", [], 6)
     assert out["packages"] == [] and out["last_scan_day"] == 6
 
@@ -181,7 +181,7 @@ def test_R19_unknown_release_atomic_and_unknown_deployment():
     e = err(scan, s, "d1", [("libz", "9.9.9")], 2)
     assert e.code == "unknown_release"
     assert D.deployment_view(s, "d1")["last_scan_day"] == 1
-    assert D.deployment_view(s, "d1")["packages"] == [{"package": "libz", "version": "1.0.0"}]
+    assert D.deployment_view(s, "d1")["packages"] == [{"ecosystem": "plain", "package": "libz", "version": "1.0.0"}]
     e = err(scan, s, "zz", [], 2)
     assert (e.status, e.code) == (404, "not_found")
 
@@ -193,7 +193,7 @@ def test_R2_scan_opens_exposure():
     scan(s, "d1", [("libz", "1.0.0")], 4)
     ex, more = D.list_exposures(s)
     assert more is False
-    assert ex == [{"deployment_id": "d1", "advisory_id": "A1", "package": "libz", "version": "1.0.0",
+    assert ex == [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz", "version": "1.0.0",
                    "opened_day": 4, "fix_by": 34, "exploited": False, "overdue": False}]
 
 
@@ -285,7 +285,7 @@ def test_R5_fix_by_never_changes():
     scan(s, "d1", [("libz", "1.0.0")], 2)
     D.apply_change(s, "d1", 10, criticality=5)
     D.apply_exploited(s, "A1", 11)
-    D.apply_scan(s, "d1", [("libz", V1("1.0.0"))], 12)
+    scan(s, "d1", [("libz", "1.0.0")], 12)
     assert D.list_exposures(s)[0][0]["fix_by"] == 32
 
 
@@ -322,7 +322,7 @@ def test_R21_change_does_not_touch_packages_or_scan():
     release(s, "libz", "1.0.0")
     scan(s, "d1", [("libz", "1.0.0")], 3)
     out = D.apply_change(s, "d1", 4, criticality=1)
-    assert out["packages"] == [{"package": "libz", "version": "1.0.0"}] and out["last_scan_day"] == 3
+    assert out["packages"] == [{"ecosystem": "plain", "package": "libz", "version": "1.0.0"}] and out["last_scan_day"] == 3
 
 
 # ---------------- weight & summary (R28) ----------------
@@ -455,8 +455,8 @@ def test_R1_only_scans_change_what_runs():
     s = mk()
     release(s, "libz", "1.0.0", "1.2.0")
     scan(s, "d1", [("libz", "1.0.0")], 1)
-    D.apply_release(s, "libz", V1("3.0.0"), 2)
+    D.apply_release(s, "plain", "libz", V1("3.0.0"), "3.0.0", 2)
     adv(s, "A1", ranges=((None, None),), day=2)
     D.apply_exploited(s, "A1", 3)
     D.apply_change(s, "d1", 4, criticality=1, windows=[2])
-    assert D.deployment_view(s, "d1")["packages"] == [{"package": "libz", "version": "1.0.0"}]
+    assert D.deployment_view(s, "d1")["packages"] == [{"ecosystem": "plain", "package": "libz", "version": "1.0.0"}]
