@@ -244,6 +244,41 @@ def test_R13_invalid_reset_422_changes_nothing(mut):
     assert call("POST", "/releases", FEED, {"package": "libz", "version": "1.0.0", "day": 0})[0] == 409
 
 
+WRONG = [[], {}, 5, None, "x", True, 1.5, [1], {"a": 1}]
+
+
+def _mutated(path, value):
+    b = reset_body(teams=[dict(t) for t in DEFAULT_TEAMS], deployments=[dict(d) for d in DEFAULT_DEPS])
+    tgt = b
+    for k in path[:-1]:
+        tgt = tgt[k]
+    tgt[path[-1]] = value
+    return b
+
+
+RESET_PATHS = [("teams",), ("deployments",), ("feed_token",), ("scanner_token",), ("ops_token",),
+               ("teams", 0, "team_id"), ("teams", 0, "token"), ("teams", 0),
+               ("deployments", 0, "deployment_id"), ("deployments", 0, "team_id"),
+               ("deployments", 0, "criticality"), ("deployments", 0, "windows"),
+               ("deployments", 0, "windows", 0), ("deployments", 0)]
+
+
+@pytest.mark.parametrize("path", RESET_PATHS, ids=lambda p: "/".join(map(str, p)))
+def test_R13_reset_wrong_types_422_never_5xx(path):
+    libz_world()
+    for v in WRONG:
+        if path[-1] in ("teams", "deployments") and v == []:
+            continue  # an empty list is valid there
+        if path == ("deployments", 0, "windows") and v == [1]:
+            continue  # a valid window list
+        b = _mutated(path, v)
+        s, body = call("POST", "/_test/reset", body=b)
+        assert s == 422, (path, v, s, body)
+        assert body["error"]["code"] == "validation_failed"
+    assert call("GET", "/deployments/d1", T1)[0] == 200
+    assert call("POST", "/releases", FEED, {"package": "libz", "version": "1.0.0", "day": 0})[0] == 409
+
+
 def test_R13_reset_non_object_422():
     err(call("POST", "/_test/reset", raw="[]"), 422, "validation_failed")
     err(call("POST", "/_test/reset", raw="oops"), 422, "validation_failed")
