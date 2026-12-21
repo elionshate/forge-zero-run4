@@ -128,6 +128,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"status": "ok"})
             if path == "/dashboard" and method == "GET":
                 return self.dashboard()
+            if path == "/dashboard/":
+                return self.fail(404, "not_found", "no such route")
             if path.startswith("/_test/"):
                 return self.test_endpoint(method, path, raw)
             caller = SVC.caller_of(self.headers.get("Authorization"))
