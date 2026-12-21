@@ -979,3 +979,47 @@ def test_R12_body_422_before_key_reuse():
 
 def test_R11_unknown_path_id_with_odd_chars_404():
     err(call("GET", "/deployments/has%20space", OPS), 404, "not_found")
+
+
+# ---------------------------------------------------------------- coverage gap tests (stage-1 close-out)
+def test_R5_exploit_flag_does_not_move_fix_by_or_opened_day():
+    # §1 rule 5: fix-by is set when the exposure opens and never changes
+    libz_world()
+    advisory("A1", "libz", [rng(None, None)], sev=75)
+    scan("d1", [("libz", "1.0.0")], 2)
+    before = exposures()["exposures"][0]
+    call("POST", "/advisories/A1/exploited", FEED, {"day": 9})
+    after = exposures()["exposures"][0]
+    assert (after["opened_day"], after["fix_by"]) == (before["opened_day"], before["fix_by"]) == (2, 32)
+
+
+def test_R5_scan_of_other_package_keeps_open_exposure_fix_by():
+    libz_world()
+    release("other", "1.0.0")
+    advisory("A1", "libz", [rng(None, None)], sev=95)
+    scan("d1", [("libz", "1.0.0")], 2)
+    scan("d1", [("libz", "1.0.0"), ("other", "1.0.0")], 5)
+    e = exposures()["exposures"][0]
+    assert e["opened_day"] == 2 and e["fix_by"] == 9
+
+
+def test_R1_only_scan_changes_what_runs():
+    # §1 rule 1: releases, advisories, changes and plans never change a deployment's packages
+    libz_world()
+    advisory("A1", "libz", [rng(None, "1.2.0")])
+    scan("d1", [("libz", "1.0.0")], 1)
+    release("libz", "1.4.0", 2)
+    advisory("A2", "libz", [rng(None, None)], day=2)
+    call("POST", "/deployments/d1/changes", OPS, {"day": 3, "criticality": 1})
+    plan(3, 5)
+    assert call("GET", "/deployments/d1", OPS)[1]["deployment"]["packages"] == [
+        {"package": "libz", "version": "1.0.0"}]
+
+
+def test_R9_exposure_closes_on_scan_day_and_summary_reflects_it():
+    libz_world()
+    advisory("A1", "libz", [rng(None, "1.2.0")], sev=30)
+    scan("d1", [("libz", "1.0.0")], 1)
+    assert call("GET", "/summary", OPS)[1]["open_exposures"] == 1
+    scan("d1", [("libz", "1.2.0")], 4)
+    assert call("GET", "/summary", OPS)[1]["open_exposures"] == 0
