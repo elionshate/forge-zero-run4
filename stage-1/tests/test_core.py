@@ -244,11 +244,26 @@ def test_R13_invalid_reset_422_changes_nothing(mut):
     assert call("POST", "/releases", FEED, {"package": "libz", "version": "1.0.0", "day": 0})[0] == 409
 
 
-WRONG = [[], {}, 5, None, "x", True, 1.5, [1], {"a": 1}]
+STR_BAD = [[], {}, 5, None, True, 1.5, ["a"], {"a": 1}]
+INT_BAD = [[], {}, None, True, 1.5, "x", [1], {"a": 1}]
+LIST_BAD = [{}, 5, None, "x", True, 1.5, [1], {"a": 1}]
+OBJ_BAD = [[], 5, None, "x", True, 1.5, [1]]
+WIN_BAD = [{}, 5, None, "x", True, 1.5, {"a": 1}, []]
+
+# (path, values that are invalid for that field and must give 422)
+RESET_CASES = [
+    (("teams",), LIST_BAD), (("deployments",), LIST_BAD),
+    (("feed_token",), STR_BAD), (("scanner_token",), STR_BAD), (("ops_token",), STR_BAD),
+    (("teams", 0, "team_id"), STR_BAD), (("teams", 0, "token"), STR_BAD), (("teams", 0), OBJ_BAD),
+    (("deployments", 0, "deployment_id"), STR_BAD), (("deployments", 0, "team_id"), STR_BAD),
+    (("deployments", 0, "criticality"), INT_BAD), (("deployments", 0, "windows"), WIN_BAD),
+    (("deployments", 0, "windows", 0), INT_BAD), (("deployments", 0), OBJ_BAD),
+]
 
 
 def _mutated(path, value):
-    b = reset_body(teams=[dict(t) for t in DEFAULT_TEAMS], deployments=[dict(d) for d in DEFAULT_DEPS])
+    import copy
+    b = reset_body(teams=copy.deepcopy(DEFAULT_TEAMS), deployments=copy.deepcopy(DEFAULT_DEPS))
     tgt = b
     for k in path[:-1]:
         tgt = tgt[k]
@@ -256,23 +271,11 @@ def _mutated(path, value):
     return b
 
 
-RESET_PATHS = [("teams",), ("deployments",), ("feed_token",), ("scanner_token",), ("ops_token",),
-               ("teams", 0, "team_id"), ("teams", 0, "token"), ("teams", 0),
-               ("deployments", 0, "deployment_id"), ("deployments", 0, "team_id"),
-               ("deployments", 0, "criticality"), ("deployments", 0, "windows"),
-               ("deployments", 0, "windows", 0), ("deployments", 0)]
-
-
-@pytest.mark.parametrize("path", RESET_PATHS, ids=lambda p: "/".join(map(str, p)))
-def test_R13_reset_wrong_types_422_never_5xx(path):
+@pytest.mark.parametrize("path,bad", RESET_CASES, ids=lambda x: "/".join(map(str, x)) if isinstance(x, tuple) else "bad")
+def test_R13_reset_wrong_types_422_never_5xx(path, bad):
     libz_world()
-    for v in WRONG:
-        if path[-1] in ("teams", "deployments") and v == []:
-            continue  # an empty list is valid there
-        if path == ("deployments", 0, "windows") and v == [1]:
-            continue  # a valid window list
-        b = _mutated(path, v)
-        s, body = call("POST", "/_test/reset", body=b)
+    for v in bad:
+        s, body = call("POST", "/_test/reset", body=_mutated(path, v))
         assert s == 422, (path, v, s, body)
         assert body["error"]["code"] == "validation_failed"
     assert call("GET", "/deployments/d1", T1)[0] == 200
