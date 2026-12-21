@@ -568,35 +568,51 @@ def _lookahead(day, slots, deps, index, groups) -> list:  # pylint: disable=too-
     live = {(p, i) for (p, i), n in members.items() if n > 0}
     used = len(live) + len(taken_plain)
     extra = []
-    if used < slots:
-        rest = []
-        for (deployment_id, package), (start, held) in groups.items():
-            if (deployment_id, package) in planned_at:
-                continue
-            held = tuple(sorted((a, low if f < low else high if f > high else f)
-                                for a, f in held))
-            segs = curves[(package, start, held)]
-            best = _best(segs)
-            if best is not None:
-                rest.append((-deps[deployment_id][0] * best[0], deployment_id, str(package),
-                             package, segs, best[1]))
-        rest.sort(key=lambda r: r[:3])
-        for _, deployment_id, _, package, segs, best in rest:
-            if packages[package].shared:
-                joins = [(g, i) for i in {j for (p, j) in live if p == package}
-                         if (g := _gain_at(segs, i)) is not None]
-                if joins:
-                    planned_at[(deployment_id, package)] = max(joins)[1]
-                    extra.append((deployment_id, package))
-                    continue
-                if used >= slots:
-                    continue
-                live.add((package, best))
-            elif used >= slots:
-                continue
-            used += 1
-            planned_at[(deployment_id, package)] = best
-            extra.append((deployment_id, package))
+    # Rule 4 and ledger S21: a pair still unplanned joins, for free, a version already
+    # planned for its shared package when that closes one of its exposures, whether or not a
+    # slot is left; while a slot is free, any other pair a target closes takes one.
+    rest = []
+    for (deployment_id, package), (start, held) in groups.items():
+        if (deployment_id, package) in planned_at:
+            continue
+        held = tuple(sorted((a, low if f < low else high if f > high else f)
+                            for a, f in held))
+        segs = curves[(package, start, held)]
+        best = _best(segs)
+        if best is not None:
+            rest.append((-deps[deployment_id][0] * best[0], deployment_id, str(package),
+                         package, segs, best[1]))
+    rest.sort(key=lambda r: r[:3])
+    versions_of: dict = {}
+    for package, i in live:
+        versions_of.setdefault(package, set()).add(i)
+
+    def join(deployment_id, package, segs):
+        joins = [(g, i) for i in versions_of.get(package, ())
+                 if (g := _gain_at(segs, i)) is not None]
+        if not joins:
+            return False
+        planned_at[(deployment_id, package)] = max(joins)[1]
+        extra.append((deployment_id, package))
+        return True
+
+    waiting = []
+    for item in rest:
+        _, deployment_id, _, package, segs, best = item
+        shared = packages[package].shared
+        if shared and join(deployment_id, package, segs):
+            continue
+        if used >= slots:
+            waiting.append(item)
+            continue
+        used += 1
+        planned_at[(deployment_id, package)] = best
+        extra.append((deployment_id, package))
+        if shared:
+            versions_of.setdefault(package, set()).add(best)
+    for _, deployment_id, _, package, segs, _ in waiting:   # versions planned since
+        if packages[package].shared:
+            join(deployment_id, package, segs)
 
     # shared packages: each picked version's deployments, in pick order
     by_version: dict = {}
