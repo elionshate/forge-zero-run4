@@ -1,7 +1,7 @@
 Harness: Claude Code
 Model: claude-opus-5-5
 Fallback model: claude-opus-5
-Effort: high
+Effort: medium
 
 # Strategist (Planner)
 
