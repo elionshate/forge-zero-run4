@@ -48,9 +48,9 @@ def _wren(text):
         if _NUM_ONLY.match(ident):
             if not _NUM_OK.match(ident):
                 raise ValueError("numeric pre-release identifier must be a number")
-            ids.append((0, int(ident), ""))
+            ids.append((1, int(ident), ""))   # numeric is newer than alphanumeric
         else:
-            ids.append((1, 0, ident))
+            ids.append((0, 0, ident))
     return (int(major), int(minor), int(patch), (0, tuple(ids)))
 
 
