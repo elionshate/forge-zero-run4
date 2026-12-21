@@ -38,6 +38,25 @@ def fetch(path="/dashboard", headers=None):
         return e.code, e.headers, e.read().decode("utf-8", "replace")
 
 
+def bundle():
+    """The served page plus every same-origin script/stylesheet it references (D9: they may be separate files)."""
+    s, h, body = fetch()
+    assert s == 200
+    parts = [body]
+    own = urlsplit(BASE)
+    for ref in re.findall(r"""(?:src|href)\s*=\s*["']([^"'#]+)["']""", body, re.I):
+        u = urlsplit(ref)
+        if u.scheme and u.netloc != own.netloc:
+            continue
+        if ref.startswith("data:") or ref.startswith("mailto:"):
+            continue
+        path = u.path if u.path.startswith("/") else "/dashboard".rsplit("/", 1)[0] + "/" + u.path
+        st, _, txt = fetch(path + (("?" + u.query) if u.query else ""))
+        assert st == 200, f"linked asset {ref} not served ({st})"
+        parts.append(txt)
+    return "\n".join(parts)
+
+
 # ---------------------------------------------------------------- static layer
 def test_X4_dashboard_served_without_token_as_html():
     s, h, body = fetch()
@@ -51,6 +70,10 @@ def test_X4_dashboard_ignores_a_bad_or_foreign_token_header():
     assert s == 200 and "dashboard-token" in body
 
 
+def test_X4_linked_assets_are_served_without_a_token():
+    bundle()
+
+
 def test_X4_dashboard_page_has_no_data_in_it():
     # the fleet is read through the API with the ops token, not baked into the served page
     call("POST", "/releases", FEED, {"package": "secretpkg", "version": "1.0.0", "day": 0})
@@ -59,7 +82,7 @@ def test_X4_dashboard_page_has_no_data_in_it():
 
 
 def test_X4_no_external_hosts_referenced():
-    _, _, body = fetch()
+    body = bundle()
     own = urlsplit(BASE).hostname
     for url in re.findall(r"https?://[A-Za-z0-9._-]+(?::\d+)?", body):
         host = urlsplit(url).hostname
@@ -72,7 +95,7 @@ def test_X4_no_external_hosts_referenced():
 
 
 def test_X4_every_required_testid_is_in_the_served_page():
-    _, _, body = fetch()
+    body = bundle()
     for tid in FIXED_IDS:
         assert tid in body, tid
     # per-row ids are built from deployment/advisory ids: their pieces must be in the page source
@@ -81,14 +104,14 @@ def test_X4_every_required_testid_is_in_the_served_page():
 
 
 def test_X4_ecosystem_select_options_in_page():
-    _, _, body = fetch()
+    body = bundle()
     for eco in ["plain", "wren", "heron", "crane"]:
         assert eco in body
     assert "<select" in body
 
 
 def test_X4_dashboard_uses_api_with_bearer_header_not_url():
-    _, _, body = fetch()
+    body = bundle()
     assert "Authorization" in body and "Bearer" in body
     assert "/summary" in body and "/exposures" in body
     assert "ecosystem" in body
