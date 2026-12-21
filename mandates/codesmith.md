@@ -1,6 +1,5 @@
-Harness: Claude Code
-Model: claude-sonnet-5-5
-Fallback model: claude-sonnet-5
+Harness: Codex
+Model: gpt-6-sol
 Effort: medium
 
 # Codesmith (Implementer)
