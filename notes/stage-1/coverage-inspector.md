@@ -107,3 +107,9 @@ Spec ref = section.sentence-ish label. Verified = I ran the test on a checked-ou
 | C13.2 | §13 | POST /_test/import restores; 204; behaves as exporter (incl. idempotent repeats, token history) | - | - |
 | C13.3 | §13 | Foreign doc -> 422, no change | - | - |
 | C14.1 | §14 | Plans no worse than starting policy (strategist item; re-measure) | - | - |
+
+## Status after main 7ee8cd6 (W1 + W2 + W3 merged; inspector verified)
+Mapped to passing tests I ran on the final revision (test_core, test_api, test_api_ui, test_load incl. 4 hard-kill restart tests via my restart.py, test_domain, test_planner; 981 passed, 4 skipped baseline_14 on the branch; 467+511 on main):
+C1.x, C3.x, C4.x (check order: test_R12_*), C5.x (test_R14_*, test_R15_*), C6.x, C7.x, C8.x, C9.x, C10.x (test_R25_*, test_R3_*, test_R4_*, test_R27_*), C11.x, C12.x (test_R29_*), C13.x (test_R30_*), C2.3/C2.4 (test_load + my probes at §2 maximum), C2.6 (test_R6_state_and_replays_survive_hard_restart, my kill probes), C14.1 (re-measured: 12 fresh seeds, every one better than baseline).
+Not yet verified by me (owner: prover, W5): C2.1 Dockerfile/RUN.md build and start with -e PORT, C2.2 start within 60 s in the container, C2.5 no outbound network, restart of the *container*, timings inside Docker (fsync under the global lock with 50 queued mutations on Linux).
+Known soft spots (no rule broken): body read uses Content-Length only (chunked bodies read as empty -> 422); a first response that was a refusal before the key stage (401/403/404/422) is not stored, which the spec allows (repeat is recognised after the body check).
