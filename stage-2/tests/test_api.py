@@ -75,7 +75,7 @@ def test_R14_ops_reads_all_deployments():
 def test_R16_release_created():
     s, b = call("POST", "/releases", FEED, {"package": "libz", "version": "1.2.0", "day": 0})
     assert s == 201
-    assert b == {"release": {"package": "libz", "version": "1.2.0", "day": 0}}
+    assert b == {"release": {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0}}
 
 
 def test_R16_duplicate_release_409_other_pairs_fine():
@@ -143,7 +143,7 @@ def test_R16_numeric_version_compare():
 def test_R17_create_shape_without_release():
     s, b = call("POST", "/advisories", FEED, ADV)
     assert s == 201
-    assert b == {"advisory": {"advisory_id": "A1", "package": "libz",
+    assert b == {"advisory": {"advisory_id": "A1", "ecosystem": "plain", "package": "libz",
                               "ranges": [rng("1.0.0", "1.2.0")], "severity": 75,
                               "likelihood": 120, "published_day": 3, "exploited_day": None}}
 
@@ -214,7 +214,7 @@ def test_R17_publication_opens_exposure_for_scanned_deployment():
     scan("d1", [("libz", "1.0.0")], 2)
     advisory("A1", "libz", [rng("1.0.0", "1.2.0")], sev=95, day=5)
     ex = exposures()["exposures"]
-    assert ex == [{"deployment_id": "d1", "advisory_id": "A1", "package": "libz", "version": "1.0.0",
+    assert ex == [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz", "version": "1.0.0",
                    "opened_day": 5, "fix_by": 12, "exploited": False, "overdue": False}]
 
 
@@ -257,11 +257,11 @@ def test_R19_scan_replaces_and_sorts_and_sets_last_scan_day():
     libz_world()
     release("zlib", "2.0.0")
     d = scan("d1", [("zlib", "2.0.0"), ("libz", "1.0.0")], 4)
-    assert d["packages"] == [{"package": "libz", "version": "1.0.0"},
-                             {"package": "zlib", "version": "2.0.0"}]
+    assert d["packages"] == [{"ecosystem": "plain", "package": "libz", "version": "1.0.0"},
+                             {"ecosystem": "plain", "package": "zlib", "version": "2.0.0"}]
     assert d["last_scan_day"] == 4
     d = scan("d1", [("libz", "1.1.0")], 5)
-    assert d["packages"] == [{"package": "libz", "version": "1.1.0"}]
+    assert d["packages"] == [{"ecosystem": "plain", "package": "libz", "version": "1.1.0"}]
     d = scan("d1", [], 6)
     assert d["packages"] == [] and d["last_scan_day"] == 6
 
@@ -290,7 +290,7 @@ def test_R19_unknown_release_409_changes_nothing():
     err(call("POST", "/deployments/d1/scans", SCAN, {"day": 2, "packages": [
         {"package": "libz", "version": "9.9.9"}]}), 409, "unknown_release")
     d = call("GET", "/deployments/d1", OPS)[1]["deployment"]
-    assert d["packages"] == [{"package": "libz", "version": "1.0.0"}] and d["last_scan_day"] == 1
+    assert d["packages"] == [{"ecosystem": "plain", "package": "libz", "version": "1.0.0"}] and d["last_scan_day"] == 1
 
 
 @pytest.mark.parametrize("body", [
@@ -467,7 +467,7 @@ def test_R22_fix_by_offsets(sev, off):
     advisory("A1", "libz", [rng(None, None)], sev=sev)
     scan("d1", [("libz", "1.0.0")], 4)
     assert exposures()["exposures"] == [
-        {"deployment_id": "d1", "advisory_id": "A1", "package": "libz", "version": "1.0.0",
+        {"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz", "version": "1.0.0",
          "opened_day": 4, "fix_by": 4 + off, "exploited": False, "overdue": False}]
 
 
@@ -714,7 +714,7 @@ def test_R25_basic_shape():
     s, b = plan(3, 12)
     assert s == 201 and b["plan"]["day"] == 3 and b["plan"]["slots"] == 12
     ups = b["plan"]["upgrades"]
-    assert len(ups) == 1 and set(ups[0]) == {"deployment_id", "package", "version"}
+    assert len(ups) == 1 and set(ups[0]) == {"deployment_id", "ecosystem", "package", "version"}
     assert ups[0]["deployment_id"] == "d1" and ups[0]["package"] == "libz"
     assert ups[0]["version"] in ("1.2.0", "1.3.0")
 
@@ -831,7 +831,7 @@ def test_R26_plan_changes_nothing_until_scan():
     scan("d1", [("libz", "1.0.0")], 1)
     plan(3, 5)
     assert call("GET", "/deployments/d1", OPS)[1]["deployment"]["packages"] == [
-        {"package": "libz", "version": "1.0.0"}]
+        {"ecosystem": "plain", "package": "libz", "version": "1.0.0"}]
     assert len(exposures()["exposures"]) == 1
     scan("d1", [("libz", "1.3.0")], 3)
     assert exposures()["exposures"] == []
@@ -1013,7 +1013,7 @@ def test_R1_only_scan_changes_what_runs():
     call("POST", "/deployments/d1/changes", OPS, {"day": 3, "criticality": 1})
     plan(3, 5)
     assert call("GET", "/deployments/d1", OPS)[1]["deployment"]["packages"] == [
-        {"package": "libz", "version": "1.0.0"}]
+        {"ecosystem": "plain", "package": "libz", "version": "1.0.0"}]
 
 
 def test_R9_exposure_closes_on_scan_day_and_summary_reflects_it():
