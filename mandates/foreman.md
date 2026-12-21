@@ -54,6 +54,8 @@ production code and no tests. The seats are @testsmith, @codesmith, @ui-smith,
 - While a builder waits for tests, give it tests to write for another builder's item.
 - Start every item whose `depends-on` is met and whose tests exist at once. Keep every seat busy.
 - Address each handoff only to the seat that owns the work, and check the handle before sending.
+- A handoff never overrides a seat's mandate: never prescribe a file layout or a shortcut that a
+  mandate rules out. If you see a conflict, the mandate wins.
 - Keep the ledger's work-item table current (owner, status, last commit) and committed, so the
   band can resume from it after any restart. If a seat has not answered a handoff within 15
   minutes, check its branch; if nothing moved, resend the complete handoff once, then treat the

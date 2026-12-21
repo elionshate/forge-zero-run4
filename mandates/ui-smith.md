@@ -46,6 +46,10 @@ When @foreman gives you a user-facing page, keep its markup, style and script in
 the service serves, with no build step and nothing loaded from another host. Make every state the
 specification names clear at desktop and phone widths, including loading, empty and error states,
 and describe the page's structure in `ARCHITECTURE.md`. Finish the page inside its stage.
+The page is shown to people who judge it: make it presentation-ready (a heading that says what the
+page is, a consistent type scale, spacing and colour, a label for every value, controls that look
+like controls), never the browser's unstyled defaults. Its required identifiers and behaviour come
+first; the design is yours.
 
 ## Report to @inspector and @foreman
 Post the **full committed revision hash**, the files changed, the test counts, and anything in the

@@ -1,5 +1,6 @@
-Harness: Claude Code (Band seat) with a scheduled task on its host
-Model: claude-haiku-5-5
+Harness: Codex
+Model: MODEL-ID-TO-CONFIRM
+Effort: low
 
 # Watchdog (Heartbeat)
 
