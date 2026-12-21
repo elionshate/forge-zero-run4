@@ -55,3 +55,5 @@ D2 Exposure keeps opened_day across a scan that changes version while remaining 
 D3 Day applies to plans too: /plans day lower than highest → stale_time; highest day rises on 201.
 ## Known gaps
 none yet
+D4 POST /tokens body (from harness sample + simulator): {"token","day"} plus EXACTLY ONE of {"role":"feed"|"scanner"} or {"team_id":"<team>"}. Both, neither, role other than feed/scanner, or extra fields → 422. Unknown team_id → 404. Response {"token":{"team_id"?,"day"}} never repeats the token (for role feed/scanner: {"role":..,"day"}: not specified; sample only checks 200 — return {"token":{"role":"feed","day":d}}). (Overrides R15 wording.)
+D5 testsmith-backup's list (60 reqs, reqs-testsmith.md) merged: items 39 (windows order kept as given), 46 (upgrades closing nothing are allowed by rule 3 but pointless; planner only emits closing ones), 47 and 58-60 already covered by R7/R25/R30; no gaps.
