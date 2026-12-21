@@ -1,0 +1,52 @@
+# Stage 1 architecture
+
+## Planner (W3, `app/planner.py`)
+
+`build_plan(day, slots, deployments, releases, advisories, exposures, strategy=None)` is a pure
+function over the service's state. It accepts plain dicts or `store.py`'s dataclasses and
+returns `[(deployment_id, package, version_tuple)]` in plan order. The strategy comes from the
+`strategy` argument, else env `EXPOSURE_PLANNER`, else `lookahead`.
+
+- **`baseline`** is spec §14, word for word. The Exposure score is measured from this zero
+  mark.
+- **`lookahead`** (the default) treats each (deployment, package) that is in window and has a
+  closable open exposure as one candidate. For each released version newer than the running
+  one that closes at least one of the candidate's exposures, it scores the version as follows.
+  Add the expected weight over the next 7 days (one window cycle) of the exposures the version
+  closes. Overdue ×5 is counted from fix-by on, and exploitation ×10 is forecast from likelihood
+  and the days since publication. Subtract the same for the known advisories whose ranges
+  contain the version, which the upgrade would open. The candidate takes its best-scoring
+  version, the newest on a tie. Candidates are ranked by that score and the top `slots` are
+  taken.
+
+Why it works: slots bind hard. Every day is full and about 2,000 exposures are open by day 20.
+Under that backlog the plan should close the most foreseeable weight per slot. §14 wastes value
+in three ways. It ranks single exposures and so ignores the others that the same upgrade closes.
+It moves to the oldest closer, which is often inside another known advisory and opens a new
+exposure. It also leaves the deployment on an old version that later advisories hit.
+
+Rules 3 and 4 hold by construction. There is one candidate per (deployment, package), only in
+window, only for running packages, and only for released versions newer than the running one.
+Every candidate closes an exposure, every closable (deployment, package) is a candidate, and the
+top `min(slots, candidates)` are taken.
+
+Measured with `bench/planner_bench.py`, which runs the judges' `world_1` simulator against an
+in-process stand-in. The simulator checks rules 3 and 4 and the exposures every day. Results
+per seed are in `notes/stage-1/W3.md`. On 12 fresh seeds (301-312) the mean quarter score
+against the baseline is 48.8, with every seed better (41.1 to 55.7). At spec §2's largest
+sizes (300 deployments, 600 advisories, 180 days) it is 59.9, and the slowest `build_plan` is
+18 ms.
+
+**Speed.** `build_plan` never tests a version against ranges one by one.
+- Per package, each advisory's ranges become merged intervals of release indexes, found by
+  bisect. Exposures are grouped by (deployment, package) in one pass.
+- §14 needs the oldest closer: jump over the advisory's intervals from the first newer index.
+- Lookahead only needs the newest index of each segment between interval boundaries. Its gain
+  is (held cost) minus (cost of every advisory whose intervals cover the segment), as exact
+  integers.
+- Criticality scales every term, so each choice is cached by (package, start, held
+  exposures).
+
+The worst §2-legal case measured is 180,000 open exposures with 1000 slots, at 0.155 s.
+`bench/equivalence_check.py` checks these results against the first, direct version
+(`bench/planner_v1.py`).
