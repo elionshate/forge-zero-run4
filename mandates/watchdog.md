@@ -1,5 +1,5 @@
 Harness: Codex
-Model: MODEL-ID-TO-CONFIRM
+Model: gpt-6-luna
 Effort: low
 
 # Watchdog (Heartbeat)
