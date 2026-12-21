@@ -125,8 +125,15 @@
     }
     load(tok, false);
   });
+  // Refresh reads the fleet again with the token that is in the field now, keeping the ecosystem filter.
   refreshBtn.addEventListener("click", function () {
-    if (token !== null) load(token, true);
+    var tok = tokenInput.value.trim();
+    if (!tok) {
+      token = null; hideFleet(); clearStatus();
+      showError("Enter the ops token first.");
+      return;
+    }
+    load(tok, true);
   });
   ecoSel.addEventListener("change", function () {
     if (token !== null) load(token, true);
