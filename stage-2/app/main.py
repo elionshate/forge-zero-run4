@@ -21,6 +21,8 @@ POSTS = [
     (re.compile(r"^/deployments/" + ID + r"/changes$"), "change"),
     (re.compile(r"^/tokens$"), "token"),
     (re.compile(r"^/plans$"), "plan"),
+    (re.compile(r"^/yanks$"), "yank"),
+    (re.compile(r"^/freezes$"), "freeze"),
 ]
 GETS = [
     (re.compile(r"^/deployments/" + ID + r"$"), "deployment"),
@@ -124,6 +126,8 @@ class H(BaseHTTPRequestHandler):
             path = u.path
             if path == "/health" and method == "GET":
                 return self.send(200, {"status": "ok"})
+            if path == "/dashboard" and method == "GET":
+                return self.dashboard()
             if path.startswith("/_test/"):
                 return self.test_endpoint(method, path, raw)
             caller = SVC.caller_of(self.headers.get("Authorization"))
@@ -148,6 +152,18 @@ class H(BaseHTTPRequestHandler):
             self.fail(r.status, r.code, r.message)
         except Exception as e:  # never leave a client hanging
             self.fail(500, "internal_error", repr(e))
+
+    def dashboard(self):
+        try:
+            from app import dashboard
+            data = dashboard.page().encode("utf-8")
+        except ImportError:
+            return self.fail(404, "not_found", "no dashboard")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def test_endpoint(self, method, path, raw):
         try:
