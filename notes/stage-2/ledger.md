@@ -43,3 +43,6 @@ D8 Plan upgrade order unchanged conceptually; output "version" = release text as
 D9 Dashboard: vanilla JS in one inline page, system fonts, no external requests; rows are children of `exposures`; team tokens are rejected as non-ops (GET /summary 403 → dashboard-error).
 ## Known gaps
 none yet
+S21 (from testsmith list 15,16) Rule 4 with slot sharing: once a non-plain (ecosystem,package,version) takes a slot, further upgrades of that same package to the same version (any deployment) are free and a plan that leaves one out while it closes an exposure violates rule 4 even when slots are used up. A target equal (same version) to the running version is not an upgrade.
+D10 "ecosystem": null → 422. Freeze/yank `day` participates in stale_time and raises highest day on success.
+D11 testsmith-backup independent list merged (reqs-testsmith.md 09f0b84): no other gaps.
