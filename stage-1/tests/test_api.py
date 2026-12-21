@@ -579,7 +579,7 @@ def test_R24_after_for_team():
 
 @pytest.mark.parametrize("qs", ["?limit=0", "?limit=501", "?limit=-1", "?limit=abc", "?limit=",
                                 "?limit=1.5", "?after=d1", "?after=d1/", "?after=/A1",
-                                "?after=d1/A1/x", "?after=d 1/A1", "?after=", "?bogus=1"])
+                                "?after=d1/A1/x", "?after=d%201/A1", "?after=", "?bogus=1"])
 def test_R24_bad_query_422(qs):
     build_many()
     err(call("GET", "/exposures" + qs, OPS), 422, "validation_failed")
