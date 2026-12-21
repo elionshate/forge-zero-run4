@@ -508,7 +508,7 @@ def test_plan_shape_and_basic_upgrade():
     scan("d1", [("p", "1.0.0")], 0)
     scan("d2", [("p", "1.0.0")], 0)  # d2 window is day%7==1 only: not on day 7
     assert plan(7, 5) == (201, {"plan": {"day": 7, "slots": 5,
-                                         "upgrades": [{"deployment_id": "d1", "package": "p", "version": "2.0.0"}]}})
+                                         "upgrades": [{"deployment_id": "d1", "ecosystem": "plain", "package": "p", "version": "2.0.0"}]}})
 
 
 def test_plan_slots_zero_and_no_exposures():
@@ -560,8 +560,8 @@ def test_plan_respects_windows_and_uses_changed_windows():
     scan("d1", [("p", "1.0.0")], 0)   # windows [0,3]
     assert plan(1, 5)[1]["plan"]["upgrades"] == []   # day 1: d1 not in window
     change("d1", 2, windows=[2])
-    assert plan(2, 5)[1]["plan"]["upgrades"] == [{"deployment_id": "d1", "package": "p", "version": "2.0.0"}]
-    assert plan(9, 5)[1]["plan"]["upgrades"] == [{"deployment_id": "d1", "package": "p", "version": "2.0.0"}]
+    assert plan(2, 5)[1]["plan"]["upgrades"] == [{"deployment_id": "d1", "ecosystem": "plain", "package": "p", "version": "2.0.0"}]
+    assert plan(9, 5)[1]["plan"]["upgrades"] == [{"deployment_id": "d1", "ecosystem": "plain", "package": "p", "version": "2.0.0"}]
 
 
 def test_plan_only_upgrades_that_close_and_target_released_newer():
@@ -620,7 +620,7 @@ def test_plan_prefers_higher_weight_when_slots_scarce():
     setup_basic()
     scan("d1", [("p", "1.0.0")], 0)   # criticality 3
     scan("d3", [("p", "1.0.0")], 0)   # criticality 5, same advisory -> heavier
-    assert plan(7, 1)[1]["plan"]["upgrades"] == [{"deployment_id": "d3", "package": "p", "version": "2.0.0"}]
+    assert plan(7, 1)[1]["plan"]["upgrades"] == [{"deployment_id": "d3", "ecosystem": "plain", "package": "p", "version": "2.0.0"}]
 
 
 # ---------------------------------------------------------------- check order
