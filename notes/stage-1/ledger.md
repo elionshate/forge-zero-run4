@@ -40,12 +40,12 @@ R32 §14/score: plan quality beats starting policy (strategist); never breaks ru
 ## Work items
 | ID | Item | Builder | Test author | Reqs | Files | depends-on | Status | Last commit |
 |----|------|---------|-------------|------|-------|-----------|--------|-------------|
-| W0 | requirement lists (testsmith) | testsmith-backup | - | all | notes/stage-1/reqs-testsmith.md | - | open | - |
-| W1 | service core: http, auth, validation order, error shape, reset, health, store+durable journal, idempotency, tokens, export/import, wiring of domain+planner | codesmith-backup | testsmith-backup (black-box tests/test_core.py) | R6,R11-R15,R29,R30,R31 | stage-1/app/main.py, store.py, validate.py, stage-1/tests/test_core.py | - | open | - |
-| W2 | pure domain: versions.py (parse/compare/range), exposure logic (open/close, fix_by, weight, summary, listing/pagination), release/advisory/scan/change logic | ui-smith-backup | codesmith-backup (unit tests tests/test_domain.py) | R1,R2,R5,R7-R10,R16-R24,R26,R28 | stage-1/app/versions.py, domain.py, tests/test_domain.py | - | open | - |
-| W3 | planner.py (baseline §14 then better policy) | strategist | ui-smith-backup (tests/test_planner.py incl. rules 3/4 checker) | R3,R4,R25-R27,R32 | stage-1/app/planner.py | - | open | - |
-| W4 | black-box endpoint tests for domain+plans endpoints (tests/test_api.py) | testsmith-backup (author only) | - | R14-R28 | stage-1/tests/test_api.py | - | open | - |
-| W5 | Dockerfile, RUN.md, build, full check runs | prover | - | R6 | stage-1/Dockerfile, RUN.md | W1 | open | - |
+| W0 | requirement lists (testsmith) | testsmith-backup | - | all | notes/stage-1/reqs-testsmith.md | - | accepted | main 0932ea6 |
+| W1 | service core: http, auth, validation order, error shape, reset, health, store+durable journal, idempotency, tokens, export/import, wiring of domain+planner | codesmith-backup | testsmith-backup (black-box tests/test_core.py) | R6,R11-R15,R29,R30,R31 | stage-1/app/main.py, store.py, validate.py, stage-1/tests/test_core.py | - | accepted | main 0932ea6 |
+| W2 | pure domain: versions.py (parse/compare/range), exposure logic (open/close, fix_by, weight, summary, listing/pagination), release/advisory/scan/change logic | ui-smith-backup | codesmith-backup (unit tests tests/test_domain.py) | R1,R2,R5,R7-R10,R16-R24,R26,R28 | stage-1/app/versions.py, domain.py, tests/test_domain.py | - | accepted | main 0932ea6 |
+| W3 | planner.py (baseline §14 then better policy) | strategist | ui-smith-backup (tests/test_planner.py incl. rules 3/4 checker) | R3,R4,R25-R27,R32 | stage-1/app/planner.py | - | accepted | main 0932ea6 |
+| W4 | black-box endpoint tests for domain+plans endpoints (tests/test_api.py) | testsmith-backup (author only) | - | R14-R28 | stage-1/tests/test_api.py | - | accepted | main 0932ea6 |
+| W5 | Dockerfile, RUN.md, build, full check runs | prover | - | R6 | stage-1/Dockerfile, RUN.md | W1 | accepted | main 0932ea6 |
 Module interfaces: W2 exposes pure functions over a State object defined in W1's store.py; W1 owns State; ui-smith-backup and codesmith-backup agree on the State fields via notes/stage-1/interfaces.md (codesmith-backup writes it first, within 15 min).
 Seats: testsmith-backup (acting testsmith), codesmith-backup (acting codesmith), ui-smith-backup (acting ui-smith), strategist, inspector (only reviewer/merger), prover (build/run/checks). Stage 1 has no UI pages.
 
@@ -57,3 +57,5 @@ D3 Day applies to plans too: /plans day lower than highest → stale_time; highe
 none yet
 D4 POST /tokens body (from harness sample + simulator): {"token","day"} plus EXACTLY ONE of {"role":"feed"|"scanner"} or {"team_id":"<team>"}. Both, neither, role other than feed/scanner, or extra fields → 422. Unknown team_id → 404. Response {"token":{"team_id"?,"day"}} never repeats the token (for role feed/scanner: {"role":..,"day"}: not specified; sample only checks 200 — return {"token":{"role":"feed","day":d}}). (Overrides R15 wording.)
 D5 testsmith-backup's list (60 reqs, reqs-testsmith.md) merged: items 39 (windows order kept as given), 46 (upgrades closing nothing are allowed by rule 3 but pointless; planner only emits closing ones), 47 and 58-60 already covered by R7/R25/R30; no gaps.
+
+Stage-1 status: all items accepted and merged; main 0932ea6; host check s1-01 pass; isolated s1-final pass 8/8. Known gaps: none. Acting seats: testsmith-backup, codesmith-backup, ui-smith-backup (from start).
