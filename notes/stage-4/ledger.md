@@ -46,13 +46,28 @@ U29 Stage 1-3 behaviour unchanged where not restated (ecosystems, versions, yank
 U30 Performance: 1 s per request at spec §2 volume (300 deployments x 30 packages, 600 advisories, 3000 releases, 180 days): late scan, amendment, withdrawal, `since` flag, acceptance, `known` reads (the costly one), plans <= 0.25 s at max volume.
 U31 Dashboard (stage 2 test ids) keeps working; `overdue`/`exploited`/`open` row states use the new accepted-aware `overdue` (D19).
 
+U32 (from testsmith list) An amendment that widens ranges opens exposures from the amendment's day (the moment it takes effect: opened_day = amendment day unless that exposure already held earlier); one that narrows closes them at the amendment day; earlier days keep old coverage in as_of reads. Withdrawal closes exposures at its day; earlier days still show them.
+U33 Completed responses are never rewritten: a repeat of an earlier request returns exactly the first response (no new fields injected, e.g. no `accepted_until`/`amended_day` added to stored stage-3-era responses).
+U34 `GET /deployments/{id}` does not take `known` (unknown query param stays 422 as before). Duplicate `known`/`as_of` 422. Check order for /exposures: limit, after, as_of, known (then other params as before).
+U35 Summary counts: `open_exposures` and `exploited_open` keep counting accepted exposures; `overdue` and `risk` exclude them (D21).
+U36 Acceptance of the same pair more than once: `accepted_until` = highest until among those covering the day; expired -> null. An acceptance does not close the exposure. Withdrawn advisory -> acceptance gives 409 not_exposed.
+U37 A late scan can open exposures in the past and remove ones; reads for past days change; current state unchanged when a later scan exists; the late scan never lowers `day`, and raises it only if its day is higher (it never is).
+U38 Same-day sequences (scan, amend, withdraw, scan) apply in acceptance order; reads at end of day show the final state; exposure flicker inside a day (close then re-hold) makes a new exposure.
+
 ## Decisions
 D17 Release existence for a scan (unknown_release) is checked against releases accepted so far, regardless of the scan's day.
 D18 Check order for state errors on advisory ops: withdrawn first, then already_exploited, then before_publication (for exploited); stale_time before all of them.
 D19 Dashboard unchanged; its state cell uses the exposure's `overdue` (accepted -> not overdue).
 D20 `known` prefix cut is by acceptance order over accepted (200/201) mutating requests, including plans, tokens, etc.
+D21 Summary counts keep accepted exposures in `open_exposures` and `exploited_open`; `overdue` and `risk` exclude accepted ones.
+D22 Interface for the planner (Z2<->Z1): `build_plan(...)` receives exposure dicts with `fix_by` (computed from severity on the plan's day) and `accepted_until` (highest until covering the plan's day, else None); advisories carry current severity/ranges; withdrawn advisories are passed with no ranges (cover nothing) or left out.
+D23 Work split: ui-smith-backup builds `validate.py` + `main.py` only (Z3); codesmith-backup builds `domain.py`, `store.py`, `service.py` (Z1); strategist builds `planner.py` (Z2). Service op names: `amendment`, `withdrawal`, `exploited` (with optional since), `acceptance`; validators `V.amendment`, `V.withdrawal`, `V.exploited`, `V.acceptance`; routes `POST /advisories/{id}/amendments`, `/advisories/{id}/withdrawal`, `POST /acceptances`.
+
 
 ## Work items
 | ID | What | Builder | Test author | Reqs | Files | depends-on | Status | Last commit |
 |---|---|---|---|---|---|---|---|---|
-| (to be filled after testsmith's independent list is compared) | | | | | | | | |
+| Z1 | timeline model: moment-ordered replay, late scans, amend/withdraw/since/accept ops, accepted_until, fix_by by day, `known` reads, export v4 + import of stage-3, perf | codesmith-backup | testsmith-backup (tests/test_rev_api.py HTTP) + ui-smith-backup (tests/test_rev_oracle.py reference model, differential) | U1-U22,U26-U30,U32-U38 | stage-4/app/domain.py, store.py, service.py | Z3 (validators/routes), Z2 interface D22 | open | - |
+| Z2 | planner: accepted exposures left off (rule 4 over sets, §14), severity-by-day weights, robust to failed upgrades, timing | strategist | codesmith-backup (tests/test_planner_rev.py in-process) | U24,U25,U10,U22 | stage-4/app/planner.py | - | open | - |
+| Z3 | validators + routes for amendments, withdrawal, exploited `since`, acceptances, `known` query | ui-smith-backup | codesmith-backup (tests/test_rev_validation.py HTTP) | U1-U6,U17,U20,U21,U34 | stage-4/app/validate.py, main.py | - | open | - |
+| Z4 | Dockerfile/RUN.md for stage 4, host + isolated checks (stages 1-4), final isolated check | prover | - | U29-U31 | stage-4/Dockerfile, RUN.md | all | open | - |
