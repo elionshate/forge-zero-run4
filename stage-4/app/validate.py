@@ -89,8 +89,44 @@ def advisory(b):
 
 
 def exploited(b):
+    obj(b, ["day"], ["since"])
+    d = day(b["day"])
+    since = b.get("since")
+    if "since" in b and (not is_int(since) or not 0 <= since <= d):
+        raise ValueError("since must be an integer from 0 to day")
+    return {"day": d, "since": since}
+
+
+def amendment(b):
+    """Structure only; the service parses the ranges in the advisory's ecosystem."""
+    obj(b, ["day"], ["ranges", "severity"])
+    if "ranges" not in b and "severity" not in b:
+        raise ValueError("an amendment needs ranges or severity")
+    ranges = b.get("ranges")
+    if "ranges" in b:
+        if not isinstance(ranges, list) or not 1 <= len(ranges) <= 10:
+            raise ValueError("ranges must be a list of 1 to 10")
+        for r in ranges:
+            if not isinstance(r, dict) or set(r) != {"introduced", "fixed"}:
+                raise ValueError("a range has exactly introduced and fixed")
+    sev = b.get("severity")
+    if "severity" in b and (not is_int(sev) or not 0 <= sev <= 100):
+        raise ValueError("severity")
+    return {"day": day(b["day"]), "ranges": ranges, "severity": sev}
+
+
+def withdrawal(b):
     obj(b, ["day"])
     return {"day": day(b["day"])}
+
+
+def acceptance(b):
+    obj(b, ["deployment_id", "advisory_id", "until", "day"])
+    d = day(b["day"])
+    if not is_int(b["until"]) or b["until"] < d:
+        raise ValueError("until must be an integer >= day")
+    return {"deployment_id": ident(b["deployment_id"]), "advisory_id": ident(b["advisory_id"]),
+            "until": b["until"], "day": d}
 
 
 def scan(b):
