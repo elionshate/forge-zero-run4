@@ -1143,3 +1143,51 @@ def test_S3_plan_upgrade_object_has_exactly_the_documented_fields():
     rel("heron", "libz", "9.0")
     assert set(yank("heron", "libz", "9.0", 11)[1]["yank"]) == {"ecosystem", "package", "version", "day"}
     assert set(freeze("d1", 12, 13, 11)[1]["freeze"]) == {"deployment_id", "from", "until", "day"}
+
+
+# ---------------------------------------------------------------- stage-2 close-out: "what no check asked"
+def test_S13_plain_yank_blocks_plain_upgrade_target():
+    reset_deps(1)
+    for v in ["1.0.0", "2.0.0", "2.1.0"]:
+        rel(None, "libz", v)
+    adv("A1", None, "libz", [rng(None, "2.0.0")])
+    scan("d1", [(None, "libz", "1.0.0")], 1)
+    assert yank(None, "libz", "2.0.0", 2)[0] == 200
+    ups = plan(7, 3)[1]["plan"]["upgrades"]
+    assert ups == [{"deployment_id": "d1", "ecosystem": "plain", "package": "libz", "version": "2.1.0"}]
+
+
+def test_S13_S14_replays_survive_export_import():
+    rel("heron", "libz", "2.0")
+    yb = {"ecosystem": "heron", "package": "libz", "version": "2.0", "day": 3}
+    fb = {"deployment_id": "d1", "from": 5, "until": 6, "day": 4}
+    y1 = call("POST", "/yanks", FEED, yb, key="yk-i")
+    f1 = call("POST", "/freezes", OPS, fb, key="fk-i")
+    assert y1[0] == 200 and f1[0] == 201
+    s, doc = call("GET", "/_test/export")
+    reset()
+    assert call("POST", "/_test/import", body=doc)[0] == 204
+    assert call("POST", "/yanks", FEED, yb, key="yk-i") == y1
+    assert call("POST", "/freezes", OPS, fb, key="fk-i") == f1
+    err(call("POST", "/yanks", FEED, dict(yb, day=9), key="yk-i"), 409, "idempotency_key_reuse")
+
+
+def test_S14_freeze_does_not_widen_windows():
+    reset(deployments=[{"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": [1]}])
+    for v in ["1.0", "2.0"]:
+        rel("heron", "libz", v)
+    adv("A1", "heron", "libz", [rng(None, "2.0")])
+    scan("d1", [("heron", "libz", "1.0")], 1)
+    freeze("d1", 2, 3, 1)
+    assert plan(3, 5)[1]["plan"]["upgrades"] == []        # frozen and outside the windows
+    assert plan(4, 5)[1]["plan"]["upgrades"] == []        # not frozen, still outside the windows
+    assert len(plan(8, 5)[1]["plan"]["upgrades"]) == 1    # day 8 mod 7 == 1, not frozen
+
+
+def test_S12_yanked_and_frozen_together_leave_the_plan_empty_but_valid():
+    frozen_world()
+    yank("heron", "libz", "2.0", 2)
+    freeze("d1", 5, 5, 2)
+    freeze("d2", 5, 5, 2)
+    s, b = plan(5, 4)
+    assert s == 201 and b["plan"]["upgrades"] == []

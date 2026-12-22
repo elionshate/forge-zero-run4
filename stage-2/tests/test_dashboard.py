@@ -351,7 +351,10 @@ def test_X4_b_empty_ecosystem_shows_no_rows_and_no_error(page):
         {"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": [0]}],
         "feed_token": FEED, "scanner_token": SCAN, "ops_token": OPS})
     tid(page, "dashboard-refresh").click()
-    page.wait_for_function("""() => !document.querySelector('[data-testid="exposure-d1/A4"]')""")
+    page.wait_for_function("""() => {
+        const e = document.querySelector('[data-testid="summary-open-exposures"]');
+        return e && e.innerText.trim() === "0" && !document.querySelector('[data-testid="exposure-d1/A4"]');
+    }""")
     assert not vis(page, "dashboard-error")
     assert tid(page, "summary-open-exposures").first.inner_text().strip() == "0"
 
