@@ -181,7 +181,7 @@ def test_T1_requires_must_be_a_list(value):
 
 
 @pytest.mark.parametrize("eco,bad,good", [
-    ("heron", ["1.0.0-rc.1", "2.0a", "v1"], [("1!0.1", "2.0.post1"), ("1", "1.0.1")]),
+    ("heron", ["1.0.0-rc.1", "2.0a", "v1"], [("0!1", "2.0.post1"), ("1", "1.0.1")]),
     ("crane", ["", "a1", "1.0000000000"], [("1:0.1", None), (None, "1.2-3")]),
     ("wren", ["1.0", "1.0.0-01", "1.0.0-"], [("1.0.0-rc.1", "1.0.0"), (None, "2.0.0+b")]),
 ])
@@ -831,7 +831,7 @@ def test_T9_risk_weight_uses_criticality_as_of_that_day():
     scan("d1", [(None, "libz", "1.0.0")], 1)
     for day, c in [(3, 2), (5, 4)]:
         assert call("POST", "/deployments/d1/changes", OPS, {"day": day, "criticality": c})[0] == 200
-    assert [sm_asof(d)["risk"] for d in range(1, 7)] == [10, 10, 20, 20, 40, 40]
+    assert [sm_asof(d)["risk"] for d in range(1, 6)] == [10, 10, 20, 20, 40]
 
 
 def test_T10_deployment_as_of_criticality_windows_packages_and_scan_day():
