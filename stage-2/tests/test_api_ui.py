@@ -35,7 +35,7 @@ def setup_basic(sev=50):
 
 # ------------------------------------------------------------------ releases
 def test_release_created_shape():
-    assert release("libz", "1.2.0", 0) == (201, {"release": {"package": "libz", "version": "1.2.0", "day": 0}})
+    assert release("libz", "1.2.0", 0) == (201, {"release": {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0}})
 
 
 def test_release_duplicate_and_numeric_versions():
@@ -152,7 +152,7 @@ def test_plan_idempotent_repeat_does_not_conflict():
 def test_advisory_created_and_get():
     ranges = [rng("1.0.0", "1.2.0"), rng(None, "0.5.0")]
     s, b = advisory("A1", "libz", ranges, 75, 120, 3)
-    expect = {"advisory_id": "A1", "package": "libz", "ranges": ranges, "severity": 75, "likelihood": 120,
+    expect = {"advisory_id": "A1", "ecosystem": "plain", "package": "libz", "ranges": ranges, "severity": 75, "likelihood": 120,
               "published_day": 3, "exploited_day": None}
     assert (s, b) == (201, {"advisory": expect})
     assert call("GET", "/advisories/A1", token=TOK["ops"]) == (200, {"advisory": expect})
@@ -226,10 +226,10 @@ def test_scan_replaces_everything_and_shape():
     s, b = scan("d1", [("q", "2.0.0"), ("p", "1.0.0")], 4)
     assert s == 200
     assert b == {"deployment": {"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": [0, 3],
-                                "packages": [{"package": "p", "version": "1.0.0"},
-                                             {"package": "q", "version": "2.0.0"}], "last_scan_day": 4}}
+                                "packages": [{"ecosystem": "plain", "package": "p", "version": "1.0.0"},
+                                             {"ecosystem": "plain", "package": "q", "version": "2.0.0"}], "last_scan_day": 4}}
     s, b = scan("d1", [("p", "1.1.0")], 5)
-    assert b["deployment"]["packages"] == [{"package": "p", "version": "1.1.0"}]
+    assert b["deployment"]["packages"] == [{"ecosystem": "plain", "package": "p", "version": "1.1.0"}]
     s, b = scan("d1", [], 6)
     assert s == 200 and b["deployment"]["packages"] == [] and b["deployment"]["last_scan_day"] == 6
 
@@ -270,7 +270,7 @@ def test_failed_scan_keeps_previous_packages_and_exposures():
     err(scan("d1", [("p", "1.1.0"), ("p", "2.0.0")], 2), 422, "validation_failed")
     err(scan("d1", [("p", "1.1.0"), ("zz", "1.0.0")], 2), 409, "unknown_release")
     d = call("GET", "/deployments/d1", token=TOK["ops"])[1]["deployment"]
-    assert d["packages"] == [{"package": "p", "version": "1.0.0"}] and d["last_scan_day"] == 1
+    assert d["packages"] == [{"ecosystem": "plain", "package": "p", "version": "1.0.0"}] and d["last_scan_day"] == 1
     assert len(exposures()[1]["exposures"]) == 1
 
 
@@ -325,7 +325,7 @@ def test_exposure_shape_and_open_on_scan():
     release("libz", "1.0.0")
     advisory("A1", "libz", [rng("1.0.0", "1.2.0")], severity=75, day=0)
     scan("d1", [("libz", "1.0.0")], 4)
-    assert exposures() == (200, {"exposures": [{"deployment_id": "d1", "advisory_id": "A1", "package": "libz",
+    assert exposures() == (200, {"exposures": [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz",
                                                  "version": "1.0.0", "opened_day": 4, "fix_by": 34,
                                                  "exploited": False, "overdue": False}], "has_more": False})
 
@@ -508,7 +508,7 @@ def test_plan_shape_and_basic_upgrade():
     scan("d1", [("p", "1.0.0")], 0)
     scan("d2", [("p", "1.0.0")], 0)  # d2 window is day%7==1 only: not on day 7
     assert plan(7, 5) == (201, {"plan": {"day": 7, "slots": 5,
-                                         "upgrades": [{"deployment_id": "d1", "package": "p", "version": "2.0.0"}]}})
+                                         "upgrades": [{"deployment_id": "d1", "ecosystem": "plain", "package": "p", "version": "2.0.0"}]}})
 
 
 def test_plan_slots_zero_and_no_exposures():
@@ -548,7 +548,7 @@ def test_plan_changes_nothing_and_rule_4_slots():
     scan("d3", [("p", "1.1.0")], 0)
     assert len(plan(7, 1)[1]["plan"]["upgrades"]) == 1
     assert call("GET", "/deployments/d1", token=TOK["ops"])[1]["deployment"]["packages"] == \
-        [{"package": "p", "version": "1.0.0"}]
+        [{"ecosystem": "plain", "package": "p", "version": "1.0.0"}]
     assert len(exposures()[1]["exposures"]) == 2
     ups = plan(14, 5)[1]["plan"]["upgrades"]
     assert sorted((u["deployment_id"], u["package"], u["version"]) for u in ups) == \
@@ -560,8 +560,8 @@ def test_plan_respects_windows_and_uses_changed_windows():
     scan("d1", [("p", "1.0.0")], 0)   # windows [0,3]
     assert plan(1, 5)[1]["plan"]["upgrades"] == []   # day 1: d1 not in window
     change("d1", 2, windows=[2])
-    assert plan(2, 5)[1]["plan"]["upgrades"] == [{"deployment_id": "d1", "package": "p", "version": "2.0.0"}]
-    assert plan(9, 5)[1]["plan"]["upgrades"] == [{"deployment_id": "d1", "package": "p", "version": "2.0.0"}]
+    assert plan(2, 5)[1]["plan"]["upgrades"] == [{"deployment_id": "d1", "ecosystem": "plain", "package": "p", "version": "2.0.0"}]
+    assert plan(9, 5)[1]["plan"]["upgrades"] == [{"deployment_id": "d1", "ecosystem": "plain", "package": "p", "version": "2.0.0"}]
 
 
 def test_plan_only_upgrades_that_close_and_target_released_newer():
@@ -620,7 +620,7 @@ def test_plan_prefers_higher_weight_when_slots_scarce():
     setup_basic()
     scan("d1", [("p", "1.0.0")], 0)   # criticality 3
     scan("d3", [("p", "1.0.0")], 0)   # criticality 5, same advisory -> heavier
-    assert plan(7, 1)[1]["plan"]["upgrades"] == [{"deployment_id": "d3", "package": "p", "version": "2.0.0"}]
+    assert plan(7, 1)[1]["plan"]["upgrades"] == [{"deployment_id": "d3", "ecosystem": "plain", "package": "p", "version": "2.0.0"}]
 
 
 # ---------------------------------------------------------------- check order

@@ -1,9 +1,9 @@
-"""Pure domain logic over store.State (spec sections 6-11). Mutates the given State.
+"""Domain logic over store.State (spec sections 6-11 plus stage-2 ecosystems, yanks, freezes). Mutates the State.
 
 Day ordering / stale_time and validation are the core's job; state.day is set by the core.
 """
 from .store import Advisory, Exposure
-from .versions import format_version, in_ranges
+from .versions import in_ranges, range_view
 
 
 class DomainError(Exception):
@@ -24,29 +24,29 @@ def fix_by(opened_day, severity):
     return opened_day + 180
 
 
-def _holds(adv, version):
-    return version is not None and in_ranges(version, adv.ranges)
+def _holds(adv, running):
+    return running is not None and in_ranges(running[0], adv.ranges)
 
 
-def apply_release(state, package, version, day):
-    version = tuple(version)
-    rel = state.releases.setdefault(package, {})
-    if version in rel:
+def apply_release(state, eco, package, key, text, day):
+    rel = state.releases.setdefault((eco, package), {})
+    if key in rel:
         raise DomainError(409, "already_released", "already released")
-    rel[version] = day
-    return {"package": package, "version": format_version(version), "day": day}
+    rel[key] = (text, day)
+    return {"ecosystem": eco, "package": package, "version": text, "day": day}
 
 
-def apply_advisory(state, advisory_id, package, ranges, severity, likelihood, day):
+def apply_advisory(state, advisory_id, eco, package, ranges, severity, likelihood, day):
     if advisory_id in state.advisories:
         raise DomainError(409, "already_exists", "advisory exists")
-    adv = Advisory(advisory_id, package, [tuple(r) for r in ranges], severity, likelihood, day, None)
+    adv = Advisory(advisory_id, eco, package, list(ranges), severity, likelihood, day, None)
     state.advisories[advisory_id] = adv
+    pkg = (eco, package)
     for dep in state.deployments.values():
-        v = dep.packages.get(package)
-        if _holds(adv, v):
+        run = dep.packages.get(pkg)
+        if _holds(adv, run):
             state.exposures[(dep.deployment_id, advisory_id)] = Exposure(
-                dep.deployment_id, advisory_id, package, v, day, fix_by(day, severity))
+                dep.deployment_id, advisory_id, eco, package, run[0], run[1], day, fix_by(day, severity))
     return advisory_view(adv)
 
 
@@ -61,29 +61,29 @@ def apply_exploited(state, advisory_id, day):
 
 
 def apply_scan(state, deployment_id, packages, day):
+    """packages: list of (eco, name, key, text)."""
     dep = state.deployments.get(deployment_id)
     if dep is None:
         raise DomainError(404, "not_found", "unknown deployment")
     new = {}
-    for pkg, ver in packages:
-        ver = tuple(ver)
-        if ver not in state.releases.get(pkg, {}):
+    for eco, name, key, text in packages:
+        if key not in state.releases.get((eco, name), {}):
             raise DomainError(409, "unknown_release", "unknown release")
-        new[pkg] = ver
+        new[(eco, name)] = (key, text)
     dep.packages = new
     dep.last_scan_day = day
     for adv_id, adv in state.advisories.items():
-        key = (deployment_id, adv_id)
-        v = new.get(adv.package)
-        ex = state.exposures.get(key)
-        if _holds(adv, v):
+        k = (deployment_id, adv_id)
+        run = new.get((adv.ecosystem, adv.package))
+        ex = state.exposures.get(k)
+        if _holds(adv, run):
             if ex is None:
-                state.exposures[key] = Exposure(deployment_id, adv_id, adv.package, v, day,
-                                                fix_by(day, adv.severity))
+                state.exposures[k] = Exposure(deployment_id, adv_id, adv.ecosystem, adv.package, run[0], run[1],
+                                              day, fix_by(day, adv.severity))
             else:
-                ex.version = v
+                ex.key, ex.text = run
         elif ex is not None:
-            del state.exposures[key]
+            del state.exposures[k]
     return deployment_view(state, deployment_id)
 
 
@@ -98,6 +98,29 @@ def apply_change(state, deployment_id, day, criticality=None, windows=None):
     return deployment_view(state, deployment_id)
 
 
+def apply_yank(state, eco, package, key, day):
+    pkg = (eco, package)
+    rel = state.releases.get(pkg, {})
+    if key not in rel:
+        raise DomainError(409, "unknown_release", "release not found")
+    if (pkg, key) in state.yanks:
+        raise DomainError(409, "already_yanked", "already yanked")
+    text = rel[key][0]
+    state.yanks[(pkg, key)] = {"text": text, "day": day}
+    return {"ecosystem": eco, "package": package, "version": text, "day": day}
+
+
+def apply_freeze(state, deployment_id, frm, until, day):
+    if deployment_id not in state.deployments:
+        raise DomainError(404, "not_found", "unknown deployment")
+    state.freezes.setdefault(deployment_id, []).append((frm, until))
+    return {"deployment_id": deployment_id, "from": frm, "until": until, "day": day}
+
+
+def frozen_on(state, day):
+    return {d for d, fl in state.freezes.items() if any(a <= day <= b for a, b in fl)}
+
+
 def deployment_view(state, dep_id):
     dep = state.deployments[dep_id]
     return {
@@ -105,8 +128,8 @@ def deployment_view(state, dep_id):
         "team_id": dep.team_id,
         "criticality": dep.criticality,
         "windows": list(dep.windows),
-        "packages": [{"package": p, "version": format_version(dep.packages[p])}
-                     for p in sorted(dep.packages)],
+        "packages": [{"ecosystem": e, "package": n, "version": dep.packages[(e, n)][1]}
+                     for (e, n) in sorted(dep.packages)],
         "last_scan_day": dep.last_scan_day,
     }
 
@@ -114,9 +137,9 @@ def deployment_view(state, dep_id):
 def advisory_view(adv):
     return {
         "advisory_id": adv.advisory_id,
+        "ecosystem": adv.ecosystem,
         "package": adv.package,
-        "ranges": [{"introduced": None if r[0] is None else format_version(r[0]),
-                    "fixed": None if r[1] is None else format_version(r[1])} for r in adv.ranges],
+        "ranges": [range_view(r) for r in adv.ranges],
         "severity": adv.severity,
         "likelihood": adv.likelihood,
         "published_day": adv.published_day,
@@ -129,8 +152,9 @@ def exposure_view(state, exp):
     return {
         "deployment_id": exp.deployment_id,
         "advisory_id": exp.advisory_id,
+        "ecosystem": exp.ecosystem,
         "package": exp.package,
-        "version": format_version(exp.version),
+        "version": exp.text,
         "opened_day": exp.opened_day,
         "fix_by": exp.fix_by,
         "exploited": adv.exploited_day is not None,
@@ -148,7 +172,7 @@ def weight(state, exp, d):
     return w
 
 
-def list_exposures(state, team_id=None, deployment_id=None, limit=100, after=None):
+def list_exposures(state, team_id=None, deployment_id=None, limit=100, after=None, ecosystem=None):
     keys = sorted(state.exposures)
     out = []
     has_more = False
@@ -157,12 +181,15 @@ def list_exposures(state, team_id=None, deployment_id=None, limit=100, after=Non
             continue
         if deployment_id is not None and key[0] != deployment_id:
             continue
+        exp = state.exposures[key]
+        if ecosystem is not None and exp.ecosystem != ecosystem:
+            continue
         if team_id is not None and state.deployments[key[0]].team_id != team_id:
             continue
         if len(out) >= limit:
             has_more = True
             break
-        out.append(exposure_view(state, state.exposures[key]))
+        out.append(exposure_view(state, exp))
     return out, has_more
 
 

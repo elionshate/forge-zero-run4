@@ -1,7 +1,7 @@
 """Request body validation (spec sections 3, 4). Each function returns a parsed dict or raises ValueError."""
 import re
 
-from .versions import parse_version, parse_ranges
+from . import versions as VS
 
 NAME = re.compile(r"\A[a-z0-9][a-z0-9-]{0,63}\Z")
 ID = re.compile(r"\A[A-Za-z0-9_.:-]{1,64}\Z")
@@ -57,19 +57,31 @@ def windows(x):
     return list(x)
 
 
+def eco(b):
+    """Ecosystem of a record: absent means plain; anything else must be one of the four names."""
+    e = b.get("ecosystem", "plain")
+    if not isinstance(e, str) or e not in VS.ECOSYSTEMS:
+        raise ValueError("invalid ecosystem")
+    return e
+
+
 def release(b):
-    obj(b, ["package", "version", "day"])
-    return {"package": name(b["package"]), "version": parse_version(b["version"]), "day": day(b["day"])}
+    obj(b, ["package", "version", "day"], ["ecosystem"])
+    e = eco(b)
+    text = b["version"]
+    return {"ecosystem": e, "package": name(b["package"]), "key": VS.parse(e, text), "text": text,
+            "day": day(b["day"])}
 
 
 def advisory(b):
-    obj(b, ["advisory_id", "package", "ranges", "severity", "likelihood", "day"])
+    obj(b, ["advisory_id", "package", "ranges", "severity", "likelihood", "day"], ["ecosystem"])
+    e = eco(b)
     if not is_int(b["severity"]) or not 0 <= b["severity"] <= 100:
         raise ValueError("severity")
     if not is_int(b["likelihood"]) or not 0 <= b["likelihood"] <= 1000:
         raise ValueError("likelihood")
-    return {"advisory_id": ident(b["advisory_id"]), "package": name(b["package"]),
-            "ranges": parse_ranges(b["ranges"]), "severity": b["severity"],
+    return {"advisory_id": ident(b["advisory_id"]), "ecosystem": e, "package": name(b["package"]),
+            "ranges": VS.parse_ranges(e, b["ranges"]), "raw_ranges": b["ranges"], "severity": b["severity"],
             "likelihood": b["likelihood"], "day": day(b["day"])}
 
 
@@ -84,13 +96,29 @@ def scan(b):
         raise ValueError("packages")
     out, seen = [], set()
     for p in b["packages"]:
-        obj(p, ["package", "version"])
+        obj(p, ["package", "version"], ["ecosystem"])
+        e = eco(p)
         n = name(p["package"])
-        if n in seen:
+        if (e, n) in seen:
             raise ValueError("duplicate package")
-        seen.add(n)
-        out.append((n, parse_version(p["version"])))
+        seen.add((e, n))
+        out.append((e, n, VS.parse(e, p["version"]), p["version"]))
     return {"day": day(b["day"]), "packages": out}
+
+
+def yank(b):
+    obj(b, ["package", "version", "day"], ["ecosystem"])
+    e = eco(b)
+    return {"ecosystem": e, "package": name(b["package"]), "key": VS.parse(e, b["version"]), "day": day(b["day"])}
+
+
+def freeze(b):
+    obj(b, ["deployment_id", "from", "until", "day"])
+    d = day(b["day"])
+    frm, until = day(b["from"]), day(b["until"])
+    if frm < d or until < frm:
+        raise ValueError("from/until")
+    return {"deployment_id": ident(b["deployment_id"]), "from": frm, "until": until, "day": d}
 
 
 def change(b):

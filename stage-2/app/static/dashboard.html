@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exposure · Operations dashboard</title>
+<style>
+/*__DASHBOARD_CSS__*/
+</style>
+</head>
+<body>
+<a class="skip" href="#fleet">Skip to the fleet</a>
+<header class="top">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"></span>
+    <div>
+      <h1>Exposure</h1>
+      <p class="tagline">What runs, what is exposed, what to patch</p>
+    </div>
+  </div>
+  <form class="auth" id="auth-form" autocomplete="off" novalidate>
+    <label for="token">Ops token</label>
+    <div class="auth-row">
+      <input id="token" type="password" data-testid="dashboard-token" placeholder="Paste the ops token"
+             autocomplete="off" spellcheck="false" aria-describedby="token-help dashboard-error">
+      <button type="submit" id="open" class="primary" data-testid="dashboard-open">Open</button>
+      <button type="button" id="refresh" class="secondary" data-testid="dashboard-refresh">Refresh</button>
+    </div>
+    <p id="token-help" class="help">The token stays in this page only. It is never stored.</p>
+    <p id="dashboard-error" class="alert" role="alert" data-testid="dashboard-error" hidden></p>
+  </form>
+</header>
+
+<main id="fleet" tabindex="-1">
+  <section id="welcome" class="panel placeholder" aria-live="polite">
+    <h2>Fleet overview</h2>
+    <p>Enter the ops token and choose <strong>Open</strong> to see the day, the risk and the exposures to fix.</p>
+  </section>
+
+  <p id="status" class="status" role="status" aria-live="polite" hidden></p>
+
+  <section id="fleet-view" hidden>
+    <h2 class="sr-only">Summary</h2>
+    <dl class="cards" id="summary" aria-label="Fleet summary">
+      <div class="card"><dt>Day</dt><dd data-testid="summary-day" id="s-day">0</dd></div>
+      <div class="card"><dt>Open exposures</dt><dd data-testid="summary-open-exposures" id="s-open">0</dd></div>
+      <div class="card warn"><dt>Overdue</dt><dd data-testid="summary-overdue" id="s-overdue">0</dd></div>
+      <div class="card hot"><dt>Exploited, open</dt><dd data-testid="summary-exploited-open" id="s-exploited">0</dd></div>
+      <div class="card risk"><dt>Risk</dt><dd data-testid="summary-risk" id="s-risk">0</dd></div>
+    </dl>
+
+    <section class="panel" aria-labelledby="exp-title">
+      <div class="panel-head">
+        <h2 id="exp-title">Exposures</h2>
+        <div class="filter">
+          <label for="ecosystem">Ecosystem</label>
+          <select id="ecosystem" data-testid="exposures-ecosystem">
+            <option value="">All ecosystems</option>
+            <option value="plain">plain</option>
+            <option value="wren">wren</option>
+            <option value="heron">heron</option>
+            <option value="crane">crane</option>
+          </select>
+        </div>
+      </div>
+      <div class="table-head" aria-hidden="true">
+        <span>Deployment</span><span>Advisory</span><span>Package</span><span>Running</span><span>Fix by</span><span>State</span>
+      </div>
+      <div id="exposures" class="rows" data-testid="exposures" role="list" aria-label="Open exposures"></div>
+      <p id="empty" class="empty" hidden>No open exposures<span id="empty-eco"></span>. Nothing to patch right now.</p>
+      <p id="more" class="more" hidden>Showing the first 50 exposures. More are open.</p>
+    </section>
+  </section>
+</main>
+
+<footer class="foot">Served by the service itself · no external requests</footer>
+<script>
+/*__DASHBOARD_JS__*/
+</script>
+</body>
+</html>
