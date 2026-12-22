@@ -8,13 +8,20 @@ Fix-by days (§9): severity >= 90: 7, 70..89: 30, 40..69: 90, below 40: 180.
 Weight (§11): criticality x severity (x10 exploited, x5 overdue); likelihood 1 in these tests.
 """
 import itertools
+import json
 import os
+import socket
 import subprocess
+import sys
+import tempfile
 import time
+import urllib.error
+import urllib.request
+from pathlib import Path
 
 import pytest
 
-from http_helpers import FEED, OPS, SCAN, T1, T2, call, err, reset
+from http_helpers import FEED, OPS, SCAN, T1, T2, call, err, reset, reset_body
 
 _n = itertools.count()
 RESTART = os.environ.get("RESTART_CMD")
@@ -991,3 +998,362 @@ def test_U25_an_upgrade_not_carried_out_changes_nothing_and_can_be_planned_again
     assert [e["deployment_id"] for e in exps()] == ["d1"] and by_dep(exps())["d1"]["opened_day"] == 2
     s, b = plan(6, 5)
     assert s == 201 and planned(b) == [("d1", "libz", "1.1.0")]
+
+
+# ================================================================ rich history, export v4, restart
+def restart():
+    subprocess.run(RESTART, shell=True, check=True, timeout=120)
+    for _ in range(120):
+        try:
+            if call("GET", "/health")[0] == 200:
+                return
+        except Exception:
+            pass
+        time.sleep(0.5)
+    raise AssertionError("service did not come back")
+
+
+def rich():
+    """Late scans, amendments, a withdrawal, a late flag, acceptances, same-day sequences, a plan and rejected
+    requests. Returns the log of (method, path, token, body, key, response)."""
+    log = []
+
+    def post(path, tok, body, key):
+        r = call("POST", path, tok, body, key=key)
+        log.append((path, tok, body, key, r))
+        return r
+    reset(deployments=[{"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": list(range(7))},
+                       {"deployment_id": "d2", "team_id": "t1", "criticality": 2, "windows": list(range(7))},
+                       {"deployment_id": "d3", "team_id": "t2", "criticality": 5, "windows": list(range(7))}])
+    for v in ["1.0.0", "1.1.0", "1.2.0", "1.3.0"]:
+        assert post("/releases", FEED, {"package": "libz", "version": v, "day": 0}, f"rel{v}")[0] == 201
+    assert post("/advisories", FEED, {"advisory_id": "A1", "package": "libz", "ranges": [rng("1.0.0", "1.2.0")],
+                                      "severity": 75, "likelihood": 1, "day": 1}, "adv1")[0] == 201
+    assert post("/advisories", FEED, {"advisory_id": "A2", "package": "libz", "ranges": [rng("1.2.0", "1.3.0")],
+                                      "severity": 45, "likelihood": 1, "day": 2}, "adv2")[0] == 201
+    assert post("/deployments/d1/scans", SCAN, {"day": 3, "packages": [{"package": "libz", "version": "1.0.0"}]},
+                "s1")[0] == 200
+    assert post("/deployments/d3/scans", SCAN, {"day": 10, "packages": [{"package": "libz", "version": "1.2.0"}]},
+                "s2")[0] == 200
+    assert post("/deployments/d2/scans", SCAN, {"day": 12, "packages": [{"package": "libz", "version": "1.1.0"}]},
+                "s3")[0] == 200
+    assert post("/deployments/d1/scans", SCAN, {"day": 8, "packages": [{"package": "libz", "version": "1.1.0"}]},
+                "s4")[0] == 200                                                    # late, between
+    assert post("/advisories/A1/amendments", FEED, {"day": 14, "severity": 95}, "am1")[0] == 200
+    assert post("/advisories/A2/amendments", FEED, {"day": 15, "ranges": [rng(None, "1.3.0")]}, "am2")[0] == 200
+    assert post("/advisories/A1/exploited", FEED, {"day": 16, "since": 9}, "fl1")[0] == 200
+    assert post("/deployments/d1/scans", SCAN, {"day": 15, "packages": [{"package": "libz", "version": "1.0.0"}]},
+                "s5")[0] == 200
+    assert post("/acceptances", OPS, {"deployment_id": "d2", "advisory_id": "A2", "until": 30, "day": 17}, "ac1")[0] == 201
+    assert post("/acceptances", T2, {"deployment_id": "d3", "advisory_id": "A1", "until": 40, "day": 17}, "ac2")[0] == 409
+    assert post("/deployments/d3/scans", SCAN, {"day": 18, "packages": [{"package": "libz", "version": "1.3.0"}]},
+                "s6")[0] == 200
+    assert post("/deployments/d3/scans", SCAN, {"day": 18, "packages": [{"package": "libz", "version": "1.0.0"}]},
+                "s7")[0] == 200
+    assert post("/plans", OPS, {"day": 19, "slots": 2}, "plan19")[0] == 201
+    assert post("/deployments/d2/scans", SCAN, {"day": 4, "packages": []}, "stale")[0] == 409
+    assert post("/advisories/A2/withdrawal", FEED, {"day": 20}, "wd2")[0] == 200
+    assert post("/advisories/A2/amendments", FEED, {"day": 21, "severity": 1}, "am3")[0] == 409
+    assert post("/deployments/d1/scans", SCAN, {"day": 7, "packages": [{"package": "libz", "version": "1.1.0"}]},
+                "s8")[0] == 200
+    assert post("/deployments/d2/scans", SCAN, {"day": 21, "packages": [{"package": "libz", "version": "1.1.0"}]},
+                "s9")[0] == 200
+    return log
+
+
+def matrix():
+    hi = summ()["day"]
+    days = sorted({0, 3, 7, 8, 10, 12, 15, 16, 17, 18, 19, 20, hi})
+    out = {}
+    for a in days:
+        if a > hi:
+            continue
+        out[("x", a)] = call("GET", f"/exposures?as_of={a}", OPS)
+        out[("s", a)] = call("GET", f"/summary?as_of={a}", OPS)
+        for d in ("d1", "d2", "d3"):
+            out[("d", d, a)] = call("GET", f"/deployments/{d}?as_of={a}", OPS)
+        for kn in sorted({a, 12, 15, 18, 20, hi}):
+            if a <= kn <= hi:
+                out[("xk", a, kn)] = call("GET", f"/exposures?as_of={a}&known={kn}", OPS)
+                out[("sk", a, kn)] = call("GET", f"/summary?as_of={a}&known={kn}", OPS)
+    out["now"] = (call("GET", "/exposures", OPS), call("GET", "/summary", OPS), call("GET", "/advisories/A1", OPS),
+                  call("GET", "/advisories/A2", OPS), call("GET", "/exposures", T2))
+    return out
+
+
+def test_rich_history_sanity():
+    rich()
+    assert summ()["day"] == 21
+    a1, a2 = adv_get("A1"), adv_get("A2")
+    assert (a1["amended_day"], a1["exploited_day"], a1["severity"]) == (14, 9, 95)
+    assert (a2["withdrawn_day"], a2["amended_day"]) == (20, 15)
+    assert exps() == [e for e in exps() if e["advisory_id"] == "A1"]               # A2 withdrawn: nothing from it
+
+
+def test_U28_export_import_round_trip_restores_every_read_and_replay():
+    log = rich()
+    before = matrix()
+    s, doc = call("GET", "/_test/export")
+    assert s == 200
+    reset()
+    assert call("POST", "/_test/import", body=doc)[0] == 204
+    assert matrix() == before
+    for path, tok, body, key, first in log:
+        assert call("POST", path, tok, body, key=key) == first, path
+    assert matrix() == before                                                  # replays changed nothing
+    assert call("GET", "/_test/export") == (200, doc)
+
+
+def test_U28_round_trip_keeps_acceptance_order_for_known_reads_and_same_day_ties():
+    rich()
+    s, doc = call("GET", "/_test/export")
+    want = (k(10, 15), k(17, 17), ks(12, 12), ks(17, 21))
+    reset()
+    call("POST", "/_test/import", body=doc)
+    assert (k(10, 15), k(17, 17), ks(12, 12), ks(17, 21)) == want
+    scan("d3", ver="1.2.0", day=21)                                            # same-day ordering continues
+    assert call("POST", "/_test/import", body=doc)[0] == 204                   # re-import is a full replacement
+    assert (k(10, 15), k(17, 17), ks(12, 12), ks(17, 21)) == want
+
+
+@pytest.mark.skipif(not RESTART, reason="RESTART_CMD not set")
+def test_U28_state_replays_and_known_reads_survive_a_hard_restart():
+    log = rich()
+    before = matrix()
+    restart()
+    assert matrix() == before
+    for path, tok, body, key, first in log:
+        assert call("POST", path, tok, body, key=key) == first, path
+    assert adv_get("A2")["withdrawn_day"] == 20
+    err(call("POST", "/advisories/A2/exploited", FEED, {"day": 22}), 409, "withdrawn")
+    err(call("POST", "/deployments/d2/scans", SCAN, {"day": 6, "packages": []}), 409, "stale_time")
+    scan("d2", ver="1.1.0", day=7)                                              # late scan still accepted (21-14)
+    assert dep_now("d2")["last_scan_day"] == 21
+
+
+@pytest.mark.skipif(not RESTART, reason="RESTART_CMD not set")
+def test_U28_late_scan_order_and_acceptances_survive_restart():
+    world()
+    adv(ranges=[rng("1.0.0", "1.1.0")], sev=95, day=1)
+    scan("d1", ver="1.1.0", day=22)
+    tick(25)
+    scan("d1", ver="1.0.0", day=20)
+    scan("d1", ver="1.0.0", day=22)
+    accept(day=26, until=50)
+    before = (exps(), summ(), at(22), k(22, 22), k(22, 25), dep_now("d1"))
+    restart()
+    assert (exps(), summ(), at(22), k(22, 22), k(22, 25), dep_now("d1")) == before
+    assert exps()[0]["accepted_until"] == 50
+
+
+# ================================================================ U26, U27, U19 stage-3 export import
+STAGE3 = Path(__file__).resolve().parents[2] / "stage-3"
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class Svc:
+    def __init__(self, port, proc):
+        self.base = f"http://127.0.0.1:{port}"
+        self.proc = proc
+
+    def call(self, method, path, token=None, body=None, key=None):
+        h = {}
+        if token:
+            h["Authorization"] = "Bearer " + token
+        if body is not None:
+            h["Content-Type"] = "application/json"
+        if key:
+            h["Idempotency-Key"] = key
+        rq = urllib.request.Request(self.base + path, data=json.dumps(body).encode() if body is not None else None,
+                                    method=method, headers=h)
+        try:
+            with urllib.request.urlopen(rq, timeout=5) as r:
+                t = r.read().decode()
+                return r.status, json.loads(t) if t else None
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode())
+
+
+@pytest.fixture()
+def stage3():
+    if not (STAGE3 / "app" / "main.py").exists():
+        pytest.skip("stage-3 service source not found")
+    port = free_port()
+    env = dict(os.environ, PORT=str(port), DATA_DIR=tempfile.mkdtemp())
+    proc = subprocess.Popen([sys.executable, str(STAGE3 / "app" / "main.py")], cwd=str(STAGE3), env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    svc = Svc(port, proc)
+    try:
+        for _ in range(100):
+            try:
+                if svc.call("GET", "/health")[0] == 200:
+                    break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            pytest.fail("stage-3 service did not start")
+        yield svc
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(5)
+        except Exception:
+            proc.kill()
+
+
+def stage3_history(s3):
+    from http_helpers import DEFAULT_DEPS
+    assert s3.call("POST", "/_test/reset", body=reset_body(deployments=[
+        dict(d, windows=list(range(7))) for d in DEFAULT_DEPS]))[0] == 204
+    log = []
+
+    def post(path, tok, body, key):
+        r = s3.call("POST", path, tok, body, key)
+        log.append((path, tok, body, key, r))
+        return r
+    for v in ["1.0.0", "1.1.0", "1.2.0"]:
+        assert post("/releases", FEED, {"package": "libz", "version": v, "day": 0}, f"r{v}")[0] == 201
+    assert post("/releases", FEED, {"package": "app", "version": "1.0.0", "day": 0,
+                                    "requires": [{"package": "libz", "range": rng(None, None)}]}, "rapp")[0] == 201
+    assert post("/advisories", FEED, {"advisory_id": "A1", "package": "libz", "ranges": [rng(None, "1.1.0")],
+                                      "severity": 95, "likelihood": 1, "day": 1}, "adv1")[0] == 201
+    assert post("/deployments/d1/scans", SCAN, {"day": 2, "packages": [
+        {"package": "libz", "version": "1.0.0"}, {"package": "app", "version": "1.0.0"}]}, "s1")[0] == 200
+    assert post("/advisories/A1/exploited", FEED, {"day": 3}, "e1")[0] == 200
+    assert post("/plans", OPS, {"day": 6, "slots": 2}, "p6")[0] == 201
+    assert post("/releases", FEED, {"package": "tick", "version": "1.0.0", "day": 9}, "t9")[0] == 201
+    assert post("/releases", FEED, {"package": "libz", "version": "1.0.0", "day": 9}, "dup")[0] == 409
+    return log
+
+
+def test_U26_stage3_import_replays_exactly_and_adds_no_new_fields_to_stored_responses(stage3):
+    log = stage3_history(stage3)
+    summary3 = stage3.call("GET", "/summary", OPS)[1]
+    exp3 = stage3.call("GET", "/exposures", OPS)[1]["exposures"]
+    s, doc = stage3.call("GET", "/_test/export")
+    assert s == 200
+    reset()
+    assert call("POST", "/_test/import", body=doc)[0] == 204
+    for path, tok, body, key, first in log:
+        assert call("POST", path, tok, body, key=key) == first, path
+    assert summ() == summary3
+    now = exps()
+    assert [e["via"] for e in now] == [e["via"] for e in exp3] == [["app"]]
+    assert [(e["deployment_id"], e["opened_day"], e["fix_by"], e["exploited"]) for e in now] == \
+           [(e["deployment_id"], e["opened_day"], e["fix_by"], e["exploited"]) for e in exp3]
+    assert all(e["accepted_until"] is None for e in now)
+    a = adv_get()
+    assert a["amended_day"] is None and a["withdrawn_day"] is None and a["exploited_day"] == 3
+
+
+def test_U26_stage3_import_quarter_continues_with_the_new_features(stage3):
+    stage3_history(stage3)
+    s, doc = stage3.call("GET", "/_test/export")
+    reset()
+    assert call("POST", "/_test/import", body=doc)[0] == 204
+    assert summ()["day"] == 9
+    amend(day=10, severity=40)
+    assert exps()[0]["fix_by"] == 2 + 90
+    assert accept("d1", day=11, until=20)[0] == 201
+    assert exps()[0]["accepted_until"] == 20
+    a = adv_get()
+    assert a["amended_day"] == 10 and a["severity"] == 40
+    assert summ("?as_of=9")["risk"] == 3 * 95 * 10                             # history before the amendment kept
+
+
+def test_U27_scan_below_the_documents_highest_day_is_stale_after_a_stage3_import(stage3):
+    stage3_history(stage3)
+    s, doc = stage3.call("GET", "/_test/export")
+    reset()
+    assert call("POST", "/_test/import", body=doc)[0] == 204
+    for d in (8, 5, 0):
+        err(call("POST", "/deployments/d1/scans", SCAN, {"day": d, "packages": []}), 409, "stale_time")
+    scan("d1", ver="1.0.0", day=9)                                              # the highest day itself is fine
+    scan("d1", ver="1.0.0", day=10)
+    assert call("POST", "/deployments/d1/scans", SCAN, {"day": 9, "packages": []})[0] == 200   # within 14 of 10, >= 9
+    err(call("POST", "/deployments/d1/scans", SCAN, {"day": 8, "packages": []}), 409, "stale_time")
+
+
+def test_U19_known_must_be_at_least_the_documents_highest_day(stage3):
+    stage3_history(stage3)
+    s, doc = stage3.call("GET", "/_test/export")
+    reset()
+    assert call("POST", "/_test/import", body=doc)[0] == 204
+    for as_of, kn in [(3, 3), (5, 8), (0, 8)]:
+        err(call("GET", f"/exposures?as_of={as_of}&known={kn}", OPS), 422, "validation_failed")
+        err(call("GET", f"/summary?as_of={as_of}&known={kn}", OPS), 422, "validation_failed")
+    assert call("GET", "/exposures?as_of=3&known=9", OPS)[0] == 200
+    assert call("GET", "/summary?as_of=9&known=9", OPS)[0] == 200
+
+
+def test_U26_garbage_documents_change_nothing():
+    world()
+    adv()
+    scan(day=2)
+    before = (exps(), summ())
+    s, doc = call("GET", "/_test/export")
+    for bad in [{}, {"format": 99}, [], "x"]:
+        r = call("POST", "/_test/import", body=bad)
+        assert r[0] == 422, r
+    assert (exps(), summ()) == before
+
+
+# ================================================================ U30 volume (spec §2: 300 deployments x 30 packages,
+# 600 advisories, 3000 releases, 180 days); every request below must answer within 1 s.
+def timed(method, path, token, body=None, key="auto"):
+    t = time.time()
+    r = call(method, path, token, body, key=key)
+    dt = time.time() - t
+    assert dt < 1.0, (method, path, dt)
+    return r
+
+
+def test_U30_volume_every_new_operation_stays_under_a_second():
+    npk, nver, ndep, nadv, days = 100, 30, 300, 600, 180
+    deps = [{"deployment_id": f"v{i}", "team_id": "t1" if i % 2 else "t2", "criticality": 1 + i % 5,
+             "windows": list(range(7))} for i in range(ndep)]
+    reset(deployments=deps)
+    for p in range(npk):
+        for v in range(nver):
+            r = call("POST", "/releases", FEED, {"package": f"pk{p:03d}", "version": f"1.0.{v}", "day": 0})
+            assert r[0] == 201, r
+
+    def scan_body(i, day, shift=0):
+        return {"day": day, "packages": [{"package": f"pk{(i + j) % npk:03d}",
+                                           "version": f"1.0.{(i * 7 + j * 3 + shift) % nver}"} for j in range(30)]}
+    for i in range(ndep):
+        assert call("POST", f"/deployments/v{i}/scans", SCAN, scan_body(i, 0))[0] == 200
+    for k_ in range(nadv):
+        day = 1 + k_ * 100 // nadv
+        r = call("POST", "/advisories", FEED, {"advisory_id": f"V{k_}", "package": f"pk{k_ % npk:03d}",
+                                               "ranges": [rng("1.0.0", f"1.0.{5 + k_ % 20}")],
+                                               "severity": 20 + k_ % 80, "likelihood": 1, "day": day})
+        assert r[0] == 201, r
+    for d in (60, 110, 160):
+        for i in range(0, ndep, 3):
+            assert call("POST", f"/deployments/v{i}/scans", SCAN, scan_body(i, d, shift=d))[0] == 200
+    tick(days)
+    es = call("GET", "/exposures?limit=200", OPS)[1]["exposures"]
+    assert es, "volume world has no exposures"
+    pick = next(e for e in es if e["accepted_until"] is None)
+    assert timed("POST", f"/deployments/v1/scans", SCAN, scan_body(1, days - 14, shift=2))[0] == 200     # late scan
+    assert timed("POST", "/advisories/V1/amendments", FEED, {"day": days, "severity": 99})[0] == 200
+    assert timed("POST", "/advisories/V2/amendments", FEED, {"day": days, "ranges": [rng(None, "1.0.29")]})[0] == 200
+    assert timed("POST", "/advisories/V3/withdrawal", FEED, {"day": days})[0] == 200
+    assert timed("POST", "/advisories/V4/exploited", FEED, {"day": days, "since": 10})[0] == 200
+    assert timed("POST", "/acceptances", OPS, {"deployment_id": pick["deployment_id"],
+                                               "advisory_id": pick["advisory_id"], "until": days + 20, "day": days})[0] == 201
+    for qs in ["?limit=200", "?as_of=100&limit=200", "?as_of=100&known=150&limit=200", f"?as_of={days}&known={days}",
+               "?as_of=0&known=120&limit=200", "?as_of=170&known=175&limit=200"]:
+        assert timed("GET", "/exposures" + qs, OPS)[0] == 200, qs
+    for qs in ["", "?as_of=100", "?as_of=100&known=150", "?as_of=0&known=120", "?as_of=179&known=180"]:
+        assert timed("GET", "/summary" + qs, OPS)[0] == 200, qs
+    assert timed("GET", "/deployments/v1?as_of=120", OPS)[0] == 200
+    assert timed("POST", "/plans", OPS, {"day": days, "slots": 50})[0] == 201
