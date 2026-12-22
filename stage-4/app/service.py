@@ -4,6 +4,7 @@ One global lock serialises everything. Every state change is appended to the jou
 before the response is handed back to the HTTP layer.
 """
 import inspect
+import itertools
 import json
 import os
 import threading
@@ -13,10 +14,10 @@ from . import validate as V
 from . import requires as RQ
 from .planner import build_plan
 from . import versions as VS
-from .store import State, Deployment, Exposure, Advisory
+from .store import State, Deployment, Advisory
 
 FORMAT = "exposure-state"
-FORMAT_VERSION = 3     # 1 = stage-1 and 2 = stage-2 documents, still accepted on import
+FORMAT_VERSION = 4     # 1, 2 and 3 = documents of the earlier stages, still accepted on import
 _PLANNER_TAKES_REQUIRES = "requires" in inspect.signature(build_plan).parameters
 
 
@@ -51,6 +52,8 @@ class Service:
         self.ever = set()
         self.idem = {}             # (caller, key) -> (fp, status, resp)
         self.plan_order = []       # days in creation order
+        self.base_doc = None       # stage-3 style document the state was started from (reset / import)
+        self.events = []           # [(op, args)] accepted since base_doc, in acceptance order
 
     # ------------------------------------------------------------ journal
     def _fsync_dir(self):
@@ -119,6 +122,11 @@ class Service:
     def _mutate(self, op, a):
         s = self.state
         day = a["day"]
+        s.seq += 1
+        seq = s.seq
+        if not s.mark_days or day > s.mark_days[-1]:
+            s.mark_days.append(day)
+            s.mark_seqs.append(seq)
         if op == "release":
             e = a["ecosystem"]
             rq = RQ.validate_requires(e, a.get("requires", []), a["package"])
@@ -126,14 +134,23 @@ class Service:
         elif op == "advisory":
             e = a["ecosystem"]
             out = {"advisory": D.apply_advisory(s, a["advisory_id"], e, a["package"], VS.parse_ranges(e, a["ranges"]),
-                                                a["severity"], a["likelihood"], day)}
+                                                a["severity"], a["likelihood"], day, seq)}
         elif op == "exploited":
-            out = {"advisory": D.apply_exploited(s, a["advisory_id"], day)}
+            out = {"advisory": D.apply_exploited(s, a["advisory_id"], day, a.get("since"), seq)}
+        elif op == "amendment":
+            rng = None
+            if a.get("ranges") is not None:
+                rng = VS.parse_ranges(s.advisories[a["advisory_id"]].ecosystem, a["ranges"])
+            out = {"advisory": D.apply_amendment(s, a["advisory_id"], rng, a.get("severity"), day, seq)}
+        elif op == "withdrawal":
+            out = {"advisory": D.apply_withdrawal(s, a["advisory_id"], day, seq)}
+        elif op == "acceptance":
+            out = {"acceptance": D.apply_acceptance(s, a["deployment_id"], a["advisory_id"], day, a["until"], seq)}
         elif op == "scan":
             pk = [(e, n, VS.parse(e, t), t) for e, n, t in a["packages"]]
-            out = {"deployment": D.apply_scan(s, a["deployment_id"], pk, day)}
+            out = {"deployment": D.apply_scan(s, a["deployment_id"], pk, day, seq)}
         elif op == "change":
-            out = {"deployment": D.apply_change(s, a["deployment_id"], day, a["criticality"], a["windows"])}
+            out = {"deployment": D.apply_change(s, a["deployment_id"], day, a["criticality"], a["windows"], seq)}
         elif op == "yank":
             e = a["ecosystem"]
             out = {"yank": D.apply_yank(s, e, a["package"], VS.parse(e, a["version"]), day)}
@@ -159,6 +176,8 @@ class Service:
             raise ValueError(op)
         if day > s.day:
             s.day = day
+        D.invalidate(s, op, a)
+        self.events.append((op, a))
         return out
 
     # ------------------------------------------------------------ auth
@@ -178,6 +197,9 @@ class Service:
         "token": (("ops",), V.token),
         "plan": (("ops",), V.plan),
         "freeze": (("ops", "team"), V.freeze),
+        "amendment": (("feed",), V.amendment),
+        "withdrawal": (("feed",), V.withdrawal),
+        "acceptance": (("ops", "team"), V.acceptance),
     }
 
     def mutate(self, op, caller, path, ids, raw_body, key):
@@ -188,10 +210,12 @@ class Service:
                 raise Refusal(403, "forbidden", "not allowed")
             if op in ("scan", "change") and ids not in self.state.deployments:
                 raise Refusal(404, "not_found", "unknown deployment")
-            if op == "exploited" and ids not in self.state.advisories:
+            if op in ("exploited", "amendment", "withdrawal") and ids not in self.state.advisories:
                 raise Refusal(404, "not_found", "unknown advisory")
             try:
                 a = validator(raw_body)
+                if op == "amendment" and a.get("ranges") is not None:
+                    VS.parse_ranges(self.state.advisories[ids].ecosystem, a["ranges"])
             except ValueError as e:
                 raise Refusal(422, "validation_failed", str(e))
             if not isinstance(key, str) or not 1 <= len(key) <= 200:
@@ -202,13 +226,13 @@ class Service:
                 if prev[0] != fp:
                     return 409, err_body("idempotency_key_reuse", "key used with a different request")
                 return prev[1], prev[2]
-            if op == "freeze":
+            if op in ("freeze", "acceptance"):
                 dep = self.state.deployments.get(a["deployment_id"])
                 if dep is None or (caller.startswith("team:") and dep.team_id != caller[5:]):
                     raise Refusal(404, "not_found", "unknown deployment")
             if op in ("scan", "change"):
                 a["deployment_id"] = ids
-            elif op == "exploited":
+            elif op in ("exploited", "amendment", "withdrawal"):
                 a["advisory_id"] = ids
             status, resp, args = self._decide(op, a)
             if status in (200, 201):
@@ -220,12 +244,15 @@ class Service:
 
     def _decide(self, op, a):
         """Apply stale_time and state checks. Returns (status, resp-or-None, replay args)."""
-        if a["day"] < self.state.day:
-            return 409, err_body("stale_time", "day is lower than the highest accepted day"), None
+        floor = self.state.day
+        if op == "scan":
+            floor = max(self.state.day - 14, self.state.scan_floor)       # a scan may be up to 14 days late
+        if a["day"] < floor:
+            return 409, err_body("stale_time", "day is lower than the lowest day accepted"), None
         status, resp = self._precheck(op, a)
         if status:
             return status, resp, None
-        return (201 if op in ("release", "advisory", "plan", "freeze") else 200), None, self._plan_args(op, a)
+        return (201 if op in ("release", "advisory", "plan", "freeze", "acceptance") else 200), None, self._plan_args(op, a)
 
     def _plan_args(self, op, a):
         """JSON-able replay args for op (versions as the text that was written)."""
@@ -237,7 +264,15 @@ class Service:
                     "ranges": a["raw_ranges"], "severity": a["severity"], "likelihood": a["likelihood"],
                     "day": a["day"]}
         if op == "exploited":
+            return {"advisory_id": a["advisory_id"], "day": a["day"], "since": a.get("since")}
+        if op == "amendment":
+            return {"advisory_id": a["advisory_id"], "day": a["day"], "ranges": a.get("ranges"),
+                    "severity": a.get("severity")}
+        if op == "withdrawal":
             return {"advisory_id": a["advisory_id"], "day": a["day"]}
+        if op == "acceptance":
+            return {"deployment_id": a["deployment_id"], "advisory_id": a["advisory_id"], "until": a["until"],
+                    "day": a["day"]}
         if op == "scan":
             return {"deployment_id": a["deployment_id"], "day": a["day"],
                     "packages": [[e, n, t] for e, n, _k, t in a["packages"]]}
@@ -262,9 +297,20 @@ class Service:
         elif op == "advisory":
             if a["advisory_id"] in s.advisories:
                 return 409, err_body("already_exists", "advisory exists")
+        elif op in ("amendment", "withdrawal"):
+            if s.advisories[a["advisory_id"]].withdrawn_day is not None:
+                return 409, err_body("withdrawn", "advisory is withdrawn")
         elif op == "exploited":
-            if s.advisories[a["advisory_id"]].exploited_day is not None:
+            adv = s.advisories[a["advisory_id"]]
+            if adv.withdrawn_day is not None:
+                return 409, err_body("withdrawn", "advisory is withdrawn")
+            if adv.exploited_day is not None:
                 return 409, err_body("already_exploited", "already exploited")
+            if a.get("since") is not None and a["since"] < adv.published_day:
+                return 409, err_body("before_publication", "since is before the advisory was published")
+        elif op == "acceptance":
+            if D.open_exposure(s, a["deployment_id"], a["advisory_id"]) is None:
+                return 409, err_body("not_exposed", "no open exposure of the deployment to the advisory")
         elif op == "scan":
             for e, n, k, _t in a["packages"]:
                 if k not in s.releases.get((e, n), {}):
@@ -293,10 +339,11 @@ class Service:
         for (pkg, key) in s.yanks:
             yanked.setdefault(pkg, set()).add(key)
         releases = {p: sorted(k for k in rel if k not in yanked.get(p, ())) for p, rel in s.releases.items()}
-        exposures = [{"deployment_id": e.deployment_id, "advisory_id": e.advisory_id, "fix_by": e.fix_by}
-                     for e in s.exposures.values()]
+        exposures = [{"deployment_id": e["deployment_id"], "advisory_id": e["advisory_id"], "fix_by": e["fix_by"],
+                      "accepted_until": D.accepted_until(s, e["deployment_id"], e["advisory_id"], a["day"])}
+                     for e in D.compute(s, s.day, None)]
         extra = {"requires": s.requires} if _PLANNER_TAKES_REQUIRES else {}
-        ups = build_plan(a["day"], a["slots"], s.deployments, releases, s.advisories, exposures,
+        ups = build_plan(a["day"], a["slots"], s.deployments, releases, D.planner_view(s), exposures,
                          D.frozen_on(s, a["day"]), **extra)
         return [[d, pkg[0], pkg[1], s.releases[pkg][key][0]] for d, pkg, key in ups]
 
@@ -311,6 +358,20 @@ class Service:
             raise Refusal(422, "validation_failed", "as_of must be a day from %d to %d"
                           % (self.state.history_floor, self.state.day))
         return int(v)
+
+    def _known(self, query, as_of):
+        """Parsed `known` (an int) or None. 422 unless as_of is given and known is a day from as_of to the highest."""
+        if "known" not in query:
+            return None
+        v = query["known"]
+        if as_of is None or "known" in query.get("__dups__", ()) or not v.isascii() or not v.isdigit() \
+                or (len(v) > 1 and v[0] == "0"):
+            raise Refusal(422, "validation_failed", "known needs as_of and must be a day")
+        k = int(v)
+        if k < as_of or k > self.state.day or k < self.state.known_floor:
+            raise Refusal(422, "validation_failed", "known must be a day from %d to %d"
+                          % (max(as_of, self.state.known_floor), self.state.day))
+        return k
 
     def read(self, caller, method_path, ids, query):
         s = self.state
@@ -335,7 +396,8 @@ class Service:
             if method_path == "summary":
                 if caller != "ops":
                     raise Refusal(403, "forbidden", "not allowed")
-                return 200, D.summary(s, self._as_of(query))
+                as_of = self._as_of(query)
+                return 200, D.summary(s, as_of, self._known(query, as_of))
             if method_path == "exposures":
                 team = None
                 if caller.startswith("team:"):
@@ -347,7 +409,7 @@ class Service:
                     dep = s.deployments.get(dep_id)
                     if dep is None or (team is not None and dep.team_id != team):
                         raise Refusal(404, "not_found", "unknown deployment")
-                if set(query) - {"deployment_id", "limit", "after", "ecosystem", "as_of", "__dups__"}:
+                if set(query) - {"deployment_id", "limit", "after", "ecosystem", "as_of", "known", "__dups__"}:
                     raise Refusal(422, "validation_failed", "unknown query parameter")
                 eco = query.get("ecosystem")
                 if eco is not None and eco not in VS.ECOSYSTEMS:
@@ -368,7 +430,7 @@ class Service:
                     except ValueError:
                         raise Refusal(422, "validation_failed", "after must be <deployment_id>/<advisory_id>")
                 as_of = self._as_of(query)
-                items, more = D.list_exposures(s, team, dep_id, limit, after, eco, as_of)
+                items, more = D.list_exposures(s, team, dep_id, limit, after, eco, as_of, self._known(query, as_of))
                 return 200, {"exposures": items, "has_more": more}
         raise Refusal(404, "not_found", "no such route")
 
@@ -377,12 +439,17 @@ class Service:
         r = V.reset(body)   # ValueError -> 422 by caller
         with self.lock:
             self._blank()
-            for tid, tok in r["teams"].items():
-                self._set_token("team:" + tid, tok)
-            self._set_token("feed", r["feed"])
-            self._set_token("scanner", r["scanner"])
-            self._set_token("ops", r["ops"])
-            self.state.deployments = {i: Deployment(i, t, c, list(w)) for i, (t, c, w) in r["deployments"].items()}
+            toks = [["team:" + tid, tok] for tid, tok in r["teams"].items()]
+            toks += [["feed", r["feed"]], ["scanner", r["scanner"]], ["ops", r["ops"]]]
+            doc = {"format": FORMAT, "version": 3, "day": 0, "history_floor": 0, "scan_floor": 0, "known_floor": 0,
+                   "tokens": {"current": toks, "ever": sorted(t for _w, t in toks)},
+                   "deployments": [{"deployment_id": i, "team_id": t, "criticality": c, "windows": list(w),
+                                    "packages": [], "last_scan_day": None, "history": [[0, c, list(w), [], None]]}
+                                   for i, (t, c, w) in r["deployments"].items()],
+                   "releases": [], "yanks": [], "freezes": [], "advisories": [], "exposures": [], "plans": [],
+                   "idempotency": []}
+            self._load_base(doc)
+            self.base_doc = doc
             self._write_snapshot_file()
 
     def _set_token(self, who, tok):
@@ -391,37 +458,9 @@ class Service:
         self.ever.add(tok)
 
     def export_doc(self):
-        s = self.state
-        return {
-            "format": FORMAT, "version": FORMAT_VERSION, "day": s.day,
-            "tokens": {"current": [[w, t] for w, t in self.caller2tok.items()], "ever": sorted(self.ever)},
-            "deployments": [{"deployment_id": d.deployment_id, "team_id": d.team_id,
-                             "criticality": d.criticality, "windows": list(d.windows),
-                             "packages": [[e, n, d.packages[(e, n)][1]] for e, n in sorted(d.packages)],
-                             "last_scan_day": d.last_scan_day,
-                             "history": [[h[0], h[1], list(h[2]), [[e, n, h[3][(e, n)][1]] for e, n in sorted(h[3])],
-                                          h[4]] for h in d.history]} for d in s.deployments.values()],
-            "releases": [{"ecosystem": p[0], "package": p[1], "version": text, "day": dy,
-                          "requires": [RQ.requirement_view(r) for r in s.requires.get((p, k), ())]}
-                         for p, rel in s.releases.items() for k, (text, dy) in rel.items()],
-            "yanks": [{"ecosystem": p[0], "package": p[1], "version": y["text"], "day": y["day"]}
-                      for (p, _k), y in s.yanks.items()],
-            "freezes": [{"deployment_id": d, "from": a, "until": b} for d, fl in s.freezes.items() for a, b in fl],
-            "advisories": [D.advisory_view(a) for a in s.advisories.values()],
-            "exposures": [{"deployment_id": e.deployment_id, "advisory_id": e.advisory_id,
-                           "ecosystem": e.ecosystem, "package": e.package, "version": e.text,
-                           "opened_day": e.opened_day, "fix_by": e.fix_by,
-                           "versions": [[d, t] for d, _k, t in e.versions], "closed_day": None}
-                          for _, e in sorted(s.exposures.items())]
-            + [{"deployment_id": e.deployment_id, "advisory_id": e.advisory_id,
-                "ecosystem": e.ecosystem, "package": e.package, "version": e.text,
-                "opened_day": e.opened_day, "fix_by": e.fix_by,
-                "versions": [[d, t] for d, _k, t in e.versions], "closed_day": e.closed_day}
-               for e in s.closed_exposures],
-            "history_floor": s.history_floor,
-            "plans": [s.plans[d] for d in s.plans],
-            "idempotency": [[c, k, fp, st, rs] for (c, k), (fp, st, rs) in self.idem.items()],
-        }
+        return {"format": FORMAT, "version": FORMAT_VERSION, "base": self.base_doc,
+                "events": [[op, a] for op, a in self.events],
+                "idempotency": [[c, k, fp, st, rs] for (c, k), (fp, st, rs) in self.idem.items()]}
 
     def export(self):
         with self.lock:
@@ -431,7 +470,7 @@ class Service:
         """Strictly rebuild state from an export document. Raises ValueError on anything unexpected."""
         try:
             self._load_doc_inner(doc)
-        except (KeyError, TypeError, AttributeError, IndexError) as e:
+        except (KeyError, TypeError, AttributeError, IndexError, D.DomainError) as e:
             raise ValueError("bad document: %r" % (e,))
 
     @staticmethod
@@ -457,7 +496,7 @@ class Service:
             raise ValueError("not an export document")
         floor = V.day(doc["day"])
         d = dict(doc)
-        d["version"] = FORMAT_VERSION
+        d["version"] = 3
         d["history_floor"] = floor
         d["releases"] = [dict(x, requires=[]) for x in doc["releases"]]
         d["deployments"] = [dict(x, history=[[floor, x["criticality"], x["windows"], x["packages"],
@@ -469,18 +508,50 @@ class Service:
     def _load_doc_inner(self, doc):
         if not isinstance(doc, dict) or doc.get("format") != FORMAT:
             raise ValueError("not an export document")
-        if doc.get("version") == 1:
-            doc = self._from_stage1(doc)
+        v = doc.get("version")
+        keys2 = {"format", "version", "day", "tokens", "deployments", "releases", "yanks", "freezes", "advisories",
+                 "exposures", "plans", "idempotency"}
+        if v == 4:
+            if set(doc) != {"format", "version", "base", "events", "idempotency"}:
+                raise ValueError("not an export document")
+            base, events = doc["base"], doc["events"]
+            if not isinstance(events, list):
+                raise ValueError("events")
+        else:
+            if v == 1:
+                doc = self._from_stage1(doc)
+                v = 2
+            if v == 2:
+                doc = self._from_stage2(doc, keys2)
+                v = 3
+            if v != 3 or set(doc) != keys2 | {"history_floor"}:
+                raise ValueError("not an export document")
+            base, events = dict(doc, scan_floor=V.day(doc["day"]), known_floor=V.day(doc["day"])), []
+        self._load_base(base)
+        self.base_doc = base
+        for ev in events:
+            op, a = ev
+            if op not in self.MUT or not isinstance(a, dict):
+                raise ValueError("event")
+            self._mutate(op, a)
+        idem = {}
+        for c, k, fp, st, rs in doc["idempotency"]:
+            if not isinstance(c, str) or not isinstance(k, str) or not isinstance(fp, str) or not V.is_int(st):
+                raise ValueError("idempotency")
+            idem[(c, k)] = (fp, st, rs)
+        self.idem = idem
+
+    def _load_base(self, doc):
+        """Build the state of a stage-3 style document; its history becomes synthetic log entries (negative seq)."""
         keys = {"format", "version", "day", "tokens", "deployments", "releases", "yanks", "freezes", "advisories",
-                "exposures", "plans", "idempotency"}
-        if doc.get("version") == 2:
-            doc = self._from_stage2(doc, keys)
-        keys = keys | {"history_floor"}
-        if set(doc) != keys or doc["version"] != FORMAT_VERSION:
+                "exposures", "plans", "idempotency", "history_floor", "scan_floor", "known_floor"}
+        if not isinstance(doc, dict) or set(doc) != keys or doc["version"] != 3:
             raise ValueError("not an export document")
-        s = State()
+        s = self.state
+        syn = itertools.count(-(10 ** 9), 1)
         s.day = V.day(doc["day"])
-        s.history_floor = V.day(doc["history_floor"])
+        s.history_floor, s.scan_floor, s.known_floor = (V.day(doc[k]) for k in ("history_floor", "scan_floor",
+                                                                                 "known_floor"))
         if s.history_floor > s.day:
             raise ValueError("history_floor")
         t = doc["tokens"]
@@ -492,34 +563,34 @@ class Service:
             if not isinstance(who, str) or tok in t2c or who in c2t:
                 raise ValueError("tokens")
             c2t[who], t2c[tok] = tok, who
-        ever = set()
-        for tok in t["ever"]:
-            ever.add(V.token_str(tok))
+        ever = set(V.token_str(tok) for tok in t["ever"])
         if not set(t2c) <= ever or not {"feed", "scanner", "ops"} <= set(c2t):
             raise ValueError("tokens")
+        self.caller2tok, self.tok2caller, self.ever = c2t, t2c, ever
         for d in doc["deployments"]:
             V.obj(d, ["deployment_id", "team_id", "criticality", "windows", "packages", "last_scan_day", "history"])
             did = V.ident(d["deployment_id"])
-            if did in s.deployments or "team:" + V.ident(d["team_id"]) not in c2t:
+            if did in s.deployments or "team:" + V.ident(d["team_id"]) not in c2t or not d["history"]:
                 raise ValueError("deployment")
-            dep = Deployment(did, d["team_id"], V.criticality(d["criticality"]), V.windows(d["windows"]))
-            dep.last_scan_day = None if d["last_scan_day"] is None else V.day(d["last_scan_day"])
-            for e, p, v in d["packages"]:
-                V.eco({"ecosystem": e})
-                dep.packages[(e, V.name(p))] = (VS.parse(e, v), v)
-            dep.history, dep.hist_days = [], []
-            for h in d["history"]:
-                hd, hc, hw, hp, hl = h
-                pk = {}
-                for e, p, v in hp:
-                    V.eco({"ecosystem": e})
-                    pk[(e, V.name(p))] = (VS.parse(e, v), v)
-                if dep.hist_days and V.day(hd) <= dep.hist_days[-1]:
+            first = d["history"][0]
+            dep = Deployment(did, d["team_id"], V.criticality(first[1]), V.windows(first[2]))
+            prev_c, prev_w, prev_last, prev_day = first[1], tuple(first[2]), None, -1
+            for hd, hc, hw, hp, hl in d["history"]:
+                if V.day(hd) <= prev_day:
                     raise ValueError("history")
-                dep.history.append((V.day(hd), V.criticality(hc), tuple(V.windows(hw)), pk,
-                                    None if hl is None else V.day(hl)))
-                dep.hist_days.append(hd)
-            if not dep.history:
+                prev_day = hd
+                if (hc, tuple(hw)) != (prev_c, prev_w):
+                    dep.changes.append((hd, next(syn), V.criticality(hc), tuple(V.windows(hw))))
+                    prev_c, prev_w = hc, tuple(hw)
+                if hl is not None and hl != prev_last:
+                    pk = {}
+                    for e, p, vt in hp:
+                        V.eco({"ecosystem": e})
+                        pk[(e, V.name(p))] = (VS.parse(e, vt), vt)
+                    D.add_scan(dep, V.day(hl), next(syn), pk)
+                    prev_last = hl
+            dep.criticality, dep.windows = V.criticality(d["criticality"]), V.windows(d["windows"])
+            if (dep.criticality, tuple(dep.windows)) != (prev_c, prev_w):
                 raise ValueError("history")
             s.deployments[did] = dep
         for r in doc["releases"]:
@@ -554,52 +625,34 @@ class Service:
             e = V.eco(a)
             if aid in s.advisories or not V.is_int(a["severity"]) or not V.is_int(a["likelihood"]):
                 raise ValueError("advisory")
-            ex = a["exploited_day"]
-            s.advisories[aid] = Advisory(aid, e, V.name(a["package"]), VS.parse_ranges(e, a["ranges"]),
-                                         a["severity"], a["likelihood"], V.day(a["published_day"]),
-                                         None if ex is None else V.day(ex))
+            adv = D.add_advisory(s, aid, e, V.name(a["package"]), VS.parse_ranges(e, a["ranges"]), a["severity"],
+                                 a["likelihood"], V.day(a["published_day"]), next(syn))
+            if a["exploited_day"] is not None:
+                adv.exploited_day, adv.exploited_seq = V.day(a["exploited_day"]), next(syn)
         for e in doc["exposures"]:
-            V.obj(e, ["deployment_id", "advisory_id", "ecosystem", "package", "version", "opened_day", "fix_by",
-                      "versions", "closed_day"])
-            key = (e["deployment_id"], e["advisory_id"])
-            eco = V.eco(e)
-            if key[0] not in s.deployments or key[1] not in s.advisories:
+            V.obj(e, ["deployment_id", "advisory_id", "ecosystem", "package", "version", "opened_day", "fix_by"],
+                  ["versions", "closed_day"])
+            if e["deployment_id"] not in s.deployments or e["advisory_id"] not in s.advisories:
                 raise ValueError("exposure")
-            vs = [(V.day(vd), VS.parse(eco, vt), vt) for vd, vt in e["versions"]]
-            if not vs:
-                raise ValueError("exposure")
-            ex = Exposure(key[0], key[1], eco, V.name(e["package"]), VS.parse(eco, e["version"]),
-                          e["version"], V.day(e["opened_day"]), V.day(e["fix_by"]), vs,
-                          None if e["closed_day"] is None else V.day(e["closed_day"]))
-            if ex.closed_day is None:
-                if key in s.exposures:
-                    raise ValueError("exposure")
-                s.exposures[key] = ex
-            else:
-                s.closed_exposures.append(ex)
+            if e.get("closed_day") is None:
+                s.base_open[(e["deployment_id"], e["advisory_id"])] = V.day(e["opened_day"])
         for p in doc["plans"]:
             V.obj(p, ["day", "slots", "upgrades"])
-            if p["day"] in s.plans:
-                raise ValueError("plan")
-            if not isinstance(p["upgrades"], list):
+            if p["day"] in s.plans or not isinstance(p["upgrades"], list):
                 raise ValueError("plan")
             for u in p["upgrades"]:
                 if not isinstance(u, dict):
                     raise ValueError("plan")
             s.plans[V.day(p["day"])] = p
-        idem = {}
-        for c, k, fp, st, rs in doc["idempotency"]:
-            if not isinstance(c, str) or not isinstance(k, str) or not isinstance(fp, str) or not V.is_int(st):
-                raise ValueError("idempotency")
-            idem[(c, k)] = (fp, st, rs)
-        self.state, self.caller2tok, self.tok2caller, self.ever, self.idem = s, c2t, t2c, ever, idem
 
     def import_doc(self, doc):
         with self.lock:
-            saved = (self.state, self.caller2tok, self.tok2caller, self.ever, self.idem)
+            saved = (self.state, self.caller2tok, self.tok2caller, self.ever, self.idem, self.base_doc, self.events)
             try:
+                self._blank()
                 self._load_doc(doc)
             except ValueError:
-                (self.state, self.caller2tok, self.tok2caller, self.ever, self.idem) = saved
+                (self.state, self.caller2tok, self.tok2caller, self.ever, self.idem, self.base_doc,
+                 self.events) = saved
                 raise
             self._write_snapshot_file()
