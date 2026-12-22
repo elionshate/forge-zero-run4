@@ -126,7 +126,8 @@ def test_R17_advisory_view_and_duplicate():
     a = adv(s, "A1", ranges=(("1.0.0", "1.2.0"),), sev=75, lik=120, day=3)
     assert a == {"advisory_id": "A1", "ecosystem": "plain", "package": "libz",
                  "ranges": [{"introduced": "1.0.0", "fixed": "1.2.0"}],
-                 "severity": 75, "likelihood": 120, "published_day": 3, "exploited_day": None}
+                 "severity": 75, "likelihood": 120, "published_day": 3, "exploited_day": None, "amended_day": None,
+                 "withdrawn_day": None}
     e = err(adv, s, "A1")
     assert (e.status, e.code) == (409, "already_exists")
 
@@ -198,7 +199,7 @@ def test_R2_scan_opens_exposure():
     ex, more = D.list_exposures(s)
     assert more is False
     assert ex == [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz", "version": "1.0.0",
-                   "opened_day": 4, "fix_by": 34, "exploited": False, "overdue": False, "via": ["libz"]}]
+                   "opened_day": 4, "fix_by": 34, "exploited": False, "overdue": False, "via": ["libz"], "accepted_until": None}]
 
 
 def test_R2_not_exposed_outside_range_or_other_package():
@@ -299,12 +300,11 @@ def test_R22_exploited_flag_and_overdue_strict():
     release(s, "libz", "1.0.0")
     adv(s, "A1", ranges=((None, None),), sev=95)   # fix_by = opened + 7
     scan(s, "d1", [("libz", "1.0.0")], 0)
-    s.day = 7
-    e = D.list_exposures(s)[0][0]
+    e = D.list_exposures(s, as_of=7)[0][0]
     assert e["fix_by"] == 7 and e["overdue"] is False and e["exploited"] is False
-    s.day = 8
-    assert D.list_exposures(s)[0][0]["overdue"] is True
+    assert D.list_exposures(s, as_of=8)[0][0]["overdue"] is True
     D.apply_exploited(s, "A1", 8)
+    s.cache.clear(), s.dcache.clear()
     assert D.list_exposures(s)[0][0]["exploited"] is True
 
 
@@ -340,20 +340,22 @@ def setup_risk():
 
 def test_R28_weight_variants():
     s = setup_risk()
-    e = s.exposures[("d1", "A1")]
-    assert D.weight(s, e, 10) == 3 * 80
-    assert D.weight(s, e, 40) == 3 * 80          # not past fix_by
-    assert D.weight(s, e, 41) == 3 * 80 * 5
+    def W(d):
+        return D.weight_of(D.compute(s, d)[0], d)
+    assert W(10) == 3 * 80
+    assert W(40) == 3 * 80          # not past fix_by
+    assert W(41) == 3 * 80 * 5
     D.apply_exploited(s, "A1", 20)
-    assert D.weight(s, e, 19) == 3 * 80
-    assert D.weight(s, e, 20) == 3 * 80 * 10
-    assert D.weight(s, e, 41) == 3 * 80 * 10 * 5
+    s.cache.clear(), s.dcache.clear()        # the service invalidates after each mutation
+    assert W(19) == 3 * 80
+    assert W(20) == 3 * 80 * 10
+    assert W(41) == 3 * 80 * 10 * 5
 
 
 def test_R28_weight_uses_current_criticality():
     s = setup_risk()
     D.apply_change(s, "d1", 15, criticality=5)
-    assert D.weight(s, s.exposures[("d1", "A1")], 15) == 5 * 80
+    assert D.weight_of(D.compute(s, 15)[0], 15) == 5 * 80
 
 
 def test_R28_summary_empty():

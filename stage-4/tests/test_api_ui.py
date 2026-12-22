@@ -153,7 +153,7 @@ def test_advisory_created_and_get():
     ranges = [rng("1.0.0", "1.2.0"), rng(None, "0.5.0")]
     s, b = advisory("A1", "libz", ranges, 75, 120, 3)
     expect = {"advisory_id": "A1", "ecosystem": "plain", "package": "libz", "ranges": ranges, "severity": 75, "likelihood": 120,
-              "published_day": 3, "exploited_day": None}
+              "published_day": 3, "exploited_day": None, "amended_day": None, "withdrawn_day": None}
     assert (s, b) == (201, {"advisory": expect})
     assert call("GET", "/advisories/A1", token=TOK["ops"]) == (200, {"advisory": expect})
 
@@ -327,7 +327,7 @@ def test_exposure_shape_and_open_on_scan():
     scan("d1", [("libz", "1.0.0")], 4)
     assert exposures() == (200, {"exposures": [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz",
                                                  "version": "1.0.0", "opened_day": 4, "fix_by": 34,
-                                                 "exploited": False, "overdue": False, "via": ["libz"]}], "has_more": False})
+                                                 "exploited": False, "overdue": False, "via": ["libz"], "accepted_until": None}], "has_more": False})
 
 
 def test_exposure_opens_on_advisory_publication_day():

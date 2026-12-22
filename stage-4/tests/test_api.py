@@ -145,7 +145,7 @@ def test_R17_create_shape_without_release():
     assert s == 201
     assert b == {"advisory": {"advisory_id": "A1", "ecosystem": "plain", "package": "libz",
                               "ranges": [rng("1.0.0", "1.2.0")], "severity": 75,
-                              "likelihood": 120, "published_day": 3, "exploited_day": None}}
+                              "likelihood": 120, "published_day": 3, "exploited_day": None, "amended_day": None, "withdrawn_day": None}}
 
 
 def test_R17_duplicate_409():
@@ -215,7 +215,7 @@ def test_R17_publication_opens_exposure_for_scanned_deployment():
     advisory("A1", "libz", [rng("1.0.0", "1.2.0")], sev=95, day=5)
     ex = exposures()["exposures"]
     assert ex == [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz", "version": "1.0.0",
-                   "opened_day": 5, "fix_by": 12, "exploited": False, "overdue": False, "via": ["libz"]}]
+                   "opened_day": 5, "fix_by": 12, "exploited": False, "overdue": False, "via": ["libz"], "accepted_until": None}]
 
 
 # ---------------------------------------------------------------- R18 exploited / GET advisory (§7)
@@ -361,10 +361,10 @@ def test_R19_D2_version_change_inside_range_keeps_opened_day():
 
 def test_R19_stale_scan_409_changes_nothing_equal_day_ok():
     libz_world()
-    scan("d1", [("libz", "1.0.0")], 10)
-    err(call("POST", "/deployments/d1/scans", SCAN, {"day": 9, "packages": []}), 409, "stale_time")
+    scan("d1", [("libz", "1.0.0")], 20)
+    err(call("POST", "/deployments/d1/scans", SCAN, {"day": 5, "packages": []}), 409, "stale_time")   # > 14 below
     assert call("GET", "/deployments/d1", OPS)[1]["deployment"]["packages"] != []
-    assert call("POST", "/deployments/d1/scans", SCAN, {"day": 10, "packages": []})[0] == 200
+    assert call("POST", "/deployments/d1/scans", SCAN, {"day": 20, "packages": []})[0] == 200
 
 
 # ---------------------------------------------------------------- R20 GET deployment (§8)
@@ -468,7 +468,7 @@ def test_R22_fix_by_offsets(sev, off):
     scan("d1", [("libz", "1.0.0")], 4)
     assert exposures()["exposures"] == [
         {"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz", "version": "1.0.0",
-         "opened_day": 4, "fix_by": 4 + off, "exploited": False, "overdue": False, "via": ["libz"]}]
+         "opened_day": 4, "fix_by": 4 + off, "exploited": False, "overdue": False, "via": ["libz"], "accepted_until": None}]
 
 
 def test_R22_overdue_strictly_after_fix_by():
@@ -674,10 +674,10 @@ def test_R7_validation_before_stale():
 
 
 def test_R7_stale_before_state_conflicts():
-    release("a", "1.0.0", day=10)
+    release("a", "1.0.0", day=30)
     err(call("POST", "/releases", FEED, {"package": "a", "version": "1.0.0", "day": 1}),
         409, "stale_time")
-    advisory("A1", "a", [rng(None, None)], day=10)
+    advisory("A1", "a", [rng(None, None)], day=30)
     err(call("POST", "/advisories", FEED, dict(ADV, advisory_id="A1", day=1)), 409, "stale_time")
     err(call("POST", "/deployments/d1/scans", SCAN,
              {"day": 1, "packages": [{"package": "zz", "version": "1.0.0"}]}), 409, "stale_time")
