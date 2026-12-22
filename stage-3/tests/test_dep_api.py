@@ -1108,3 +1108,59 @@ def test_T15_as_of_exposures_keep_the_ecosystem_ordering_and_fields():
                        "fix_by", "exploited", "overdue"] or set(e) == {
         "deployment_id", "advisory_id", "ecosystem", "package", "version", "via", "opened_day", "fix_by",
         "exploited", "overdue"}
+
+
+# ================================================================ T8 policy and T14 volume (gap tests)
+def test_T8_set_with_fewest_upgrades_and_walk_again():
+    reset(deployments=all_days(1))
+    rel(None, "libz", "1.0.0", day=0)
+    rel(None, "libz", "1.1.0", day=0)
+    rel(None, "libz", "1.2.0", day=0)
+    rel(None, "api", "1.0.0", day=0, requires=[req("libz", None, "1.1.0")])
+    rel(None, "api", "1.1.0", day=0, requires=[req("libz", "1.1.0", "1.2.0")])
+    rel(None, "api", "2.0.0", day=0, requires=[req("libz", "1.2.0", None)])
+    rel(None, "other", "1.0.0", day=0)
+    rel(None, "other", "2.0.0", day=0)
+    adv("A1", None, "libz", [rng(None, "1.1.0")], sev=80, day=0)
+    scan("d1", [(None, "libz", "1.0.0"), (None, "api", "1.0.0"), (None, "other", "1.0.0")], 0)
+    s, b = plan(0, 10)
+    assert s == 201
+    ups = ups_by_dep(b).get("d1", {})
+    assert len(b["plan"]["upgrades"]) == 2          # libz and api only, never "other"
+    assert set(ups) == {"libz", "api"}
+    assert (ups["libz"], ups["api"]) in [("1.1.0", "1.1.0"), ("1.2.0", "2.0.0")]
+    scan("d1", [(None, "libz", ups["libz"]), (None, "api", ups["api"]), (None, "other", "1.0.0")], 0)
+    assert exps() == []
+
+
+def _volume_world(ndeps=30, npk=30, days=12):
+    deps = [{"deployment_id": f"v{i}", "team_id": "t1", "criticality": 3, "windows": list(range(7))}
+            for i in range(ndeps)]
+    reset(deployments=deps)
+    names = [f"pk{j:02d}" for j in range(npk)]
+    for j, n in enumerate(names):
+        for v in ("1.0.0", "2.0.0"):
+            rs = [req(names[k], None, None) for k in range(j + 1, min(npk, j + 11))]
+            rel("wren", n, v, day=0, requires=rs)
+    adv("V1", "wren", names[-1], [rng(None, "2.0.0")], sev=90, day=0)
+    for d in range(days + 1):
+        for i in range(ndeps):
+            if (i + d) % 4 == 0 or d == 0:
+                scan(f"v{i}", [("wren", n, "1.0.0") for n in names], d)
+    return names
+
+
+def test_T14_plans_and_as_of_reads_at_volume_stay_under_a_second():
+    names = _volume_world()
+    t = time.time()
+    s, b = plan(13, 40)
+    assert s == 201 and time.time() - t < 1.0
+    for as_of in (0, 6, 12):
+        t = time.time()
+        r = call("GET", f"/exposures?as_of={as_of}&limit=200", OPS)
+        assert r[0] == 200 and time.time() - t < 1.0
+        assert all(e["via"] == [names[0]] or e["via"] == ["pk00"] for e in r[1]["exposures"])
+        t = time.time()
+        assert call("GET", f"/summary?as_of={as_of}", OPS)[0] == 200 and time.time() - t < 1.0
+        t = time.time()
+        assert call("GET", f"/deployments/v1?as_of={as_of}", OPS)[0] == 200 and time.time() - t < 1.0
