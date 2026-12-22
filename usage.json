@@ -1,0 +1,33 @@
+{
+  "workspace": "C:\\dev\\band-work\\run4",
+  "sessions": 8,
+  "models": {
+    "claude-haiku-5-5": {
+      "input": 72,
+      "cache_write": 80248,
+      "cache_read": 2341148,
+      "output": 3100,
+      "first": "2026-12-21T22:43:11.263Z",
+      "last": "2026-12-22T02:51:31.002Z",
+      "sessions": 1
+    },
+    "claude-sonnet-5-5": {
+      "input": 3504,
+      "cache_write": 3462705,
+      "cache_read": 263803260,
+      "output": 1176488,
+      "first": "2026-12-21T22:28:30.976Z",
+      "last": "2026-12-22T03:11:50.676Z",
+      "sessions": 6
+    },
+    "claude-opus-5-5": {
+      "input": 698,
+      "cache_write": 652084,
+      "cache_read": 64320174,
+      "output": 267542,
+      "first": "2026-12-21T22:29:13.060Z",
+      "last": "2026-12-22T03:11:57.625Z",
+      "sessions": 1
+    }
+  }
+}
