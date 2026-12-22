@@ -112,7 +112,7 @@ def test_R22_fix_by_buckets(sev, add):
 # ---------------- releases (R16) ----------------
 def test_R16_release_and_duplicate():
     s = mk()
-    assert D.apply_release(s, "plain", "libz", K("1.2.0"), "1.2.0", 0) == {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0}
+    assert D.apply_release(s, "plain", "libz", K("1.2.0"), "1.2.0", 0) == {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0, "requires": []}
     assert D.apply_release(s, "plain", "libz", K("1.10.0"), "1.10.0", 2)["version"] == "1.10.0"
     e = err(D.apply_release, s, "plain", "libz", K("1.2.0"), "1.2.0", 5)
     assert (e.status, e.code) == (409, "already_released")
@@ -198,7 +198,7 @@ def test_R2_scan_opens_exposure():
     ex, more = D.list_exposures(s)
     assert more is False
     assert ex == [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz", "version": "1.0.0",
-                   "opened_day": 4, "fix_by": 34, "exploited": False, "overdue": False}]
+                   "opened_day": 4, "fix_by": 34, "exploited": False, "overdue": False, "via": ["libz"]}]
 
 
 def test_R2_not_exposed_outside_range_or_other_package():
