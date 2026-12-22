@@ -182,11 +182,11 @@ def test_S3_advisory_and_exposure_and_deployment_carry_ecosystem():
     r = adv("A1", "heron", "libz", [rng("1.0", "2.0")], sev=95, day=1)
     assert r[1]["advisory"] == {"advisory_id": "A1", "ecosystem": "heron", "package": "libz",
                                 "ranges": [rng("1.0", "2.0")], "severity": 95, "likelihood": 1,
-                                "published_day": 1, "exploited_day": None}
+                                "published_day": 1, "exploited_day": None, "amended_day": None, "withdrawn_day": None}
     scan("d1", [("heron", "libz", "1.9")], 2)
     e = exps()
     assert e == [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "heron", "package": "libz",
-                  "version": "1.9", "opened_day": 2, "fix_by": 9, "exploited": False, "overdue": False, "via": ["libz"]}]
+                  "version": "1.9", "opened_day": 2, "fix_by": 9, "exploited": False, "overdue": False, "via": ["libz"], "accepted_until": None}]
     assert call("GET", "/advisories/A1", OPS)[1]["advisory"]["ecosystem"] == "heron"
     assert call("GET", "/deployments/d1", OPS)[1]["deployment"]["packages"] == [
         {"ecosystem": "heron", "package": "libz", "version": "1.9"}]

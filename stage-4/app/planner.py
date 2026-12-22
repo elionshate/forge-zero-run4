@@ -210,8 +210,9 @@ def _prepare(day, deployments, releases, advisories, exposures, frozen):  # pyli
     """In-window, unfrozen deployments {id: (criticality, {package: running key})}, the
     per-package indexes with the advisories as plain dicts, and the open exposures of those
     deployments grouped by what one upgrade touches:
-    {(deployment_id, package): (start, [(advisory_id, fix_by)])}, where `start` is the index
-    of the first target newer than the running version."""
+    {(deployment_id, package): (start, [(advisory_id, fix_by, accepted_until)])}, where
+    `start` is the index of the first target newer than the running version and
+    `accepted_until` is None unless the exposure is accepted on `day` (stage 4)."""
     frozen = set(frozen or ())
     deps = {}
     for i, d in deployments.items():
@@ -237,8 +238,12 @@ def _prepare(day, deployments, releases, advisories, exposures, frozen):  # pyli
     for e in rows:
         if isinstance(e, dict):
             deployment_id, advisory_id, fix_by = e["deployment_id"], e["advisory_id"], e["fix_by"]
+            until = e.get("accepted_until")
         else:
             deployment_id, advisory_id, fix_by = e.deployment_id, e.advisory_id, e.fix_by
+            until = getattr(e, "accepted_until", None)
+        if advisory_id not in package_of:
+            continue                      # a withdrawn advisory left out
         package = package_of[advisory_id]
         key = (deployment_id, package)
         group = groups.get(key, _NEW)
@@ -254,7 +259,7 @@ def _prepare(day, deployments, releases, advisories, exposures, frozen):  # pyli
                     start = starts[at] = bisect.bisect_right(index[package].releases, running)
                 group = groups[key] = (start, [])
         if group is not None:
-            group[1].append((advisory_id, fix_by))
+            group[1].append((advisory_id, fix_by, until))
     groups = {key: group for key, group in groups.items()
               if group is not None and group[0] < len(index[key[1]].releases)}
     return deps, (index, advs), groups
@@ -276,8 +281,9 @@ def _exploit_chance(a: dict, day: int) -> float:
     return p * survive / (1 - p + p * survive)
 
 
-def _expected_weight(criticality, a, day, horizon_days, fix_by) -> float:
-    """Expected weight summed over days `day` .. `day + horizon_days - 1`."""
+def _expected_weight(criticality, a, day, horizon_days, fix_by, until=None) -> float:  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    """Expected weight summed over days `day` .. `day + horizon_days - 1`; an exposure
+    accepted until day `until` weighs 0 up to that day (stage 4)."""
     base = criticality * a["severity"]
     exploited = a["exploited_day"] is not None and a["exploited_day"] <= day
     total = 0.0
@@ -288,6 +294,8 @@ def _expected_weight(criticality, a, day, horizon_days, fix_by) -> float:
         factor_now = 1
         q = _exploit_chance(a, day)
     for t in range(day, day + horizon_days):
+        if until is not None and t <= until:
+            continue
         f = factor_now
         if not exploited and t > day and q:
             # chance it has been exploited by day t (exponential delay, mean 10 days)
@@ -321,31 +329,35 @@ def _clipped(pkg, start):
 
 def _segments(pkg, clipped, held, held_cost, new_cost):  # pylint: disable=too-many-locals
     """The gain, at criticality 1, of moving to each target index >= start, as segments
-    [(lo, hi, gain or None)]; None where the target closes no held exposure. Gain at index i
+    [(lo, hi, gain or None)]; None where the target closes no held exposure that is not
+    accepted (stage 4: rule 4 does not count accepted ones). Gain at index i
     = (cost of all held exposures) minus the cost of every advisory whose ranges contain i:
     a held one stays open, any other opens. `clipped` is `_clipped(pkg, start)`."""
     spans, bounds = clipped
     count = len(pkg.releases)
     held_ids = {}
+    owed = set()                  # held exposures not accepted: only these count as closed
     total = 0
-    for advisory_id, fix_by in held:
-        cost = held_cost(advisory_id, fix_by)
+    for advisory_id, fix_by, until in held:
+        cost = held_cost(advisory_id, fix_by, until)
         held_ids[advisory_id] = cost
         total += cost
+        if until is None:
+            owed.add(advisory_id)
     dc = [0] * (count + 1)
     dk = [0] * (count + 1)
     for lo, hi, advisory_id in spans:
         cost = held_ids.get(advisory_id)
         if cost is None:
             cost = new_cost(advisory_id)
-        else:
+        elif advisory_id in owed:
             dk[lo] += 1
             dk[hi] -= 1
         dc[lo] += cost
         dc[hi] -= cost
     segments = []
     active = inside_held = 0
-    need = len(held_ids)
+    need = len(owed)
     for b, nxt in zip(bounds, bounds[1:]):
         active += dc[b]
         inside_held += dk[b]
@@ -631,7 +643,9 @@ def _baseline(day, slots, deps, index, groups, releases, requires) -> list:  # p
     for (deployment_id, package), (start, held) in groups.items():
         pkg = packages[package]
         criticality = deps[deployment_id][0]
-        for advisory_id, fix_by in held:
+        for advisory_id, fix_by, until in held:
+            if until is not None:         # accepted on the plan's day: left off the list
+                continue
             if _first_outside(pkg.intervals[advisory_id], start) >= len(pkg.releases):
                 continue
             a = advs[advisory_id]
@@ -813,7 +827,16 @@ def _lookahead(day, slots, deps, index, groups, releases, requires, deadline=mat
     tables: dict = {}
     new_costs: dict = {}
 
-    def held_cost(advisory_id, fix_by):
+    def held_cost(advisory_id, fix_by, until=None):
+        if until is not None:             # accepted: weight 0 up to `until` (stage 4)
+            if until >= high:
+                return 0
+            k = (advisory_id, fix_by, until)
+            cost = accepted_costs.get(k)
+            if cost is None:
+                cost = accepted_costs[k] = round(SCALE * _expected_weight(
+                    1, advs[advisory_id], day, HORIZON_DAYS, fix_by, until))
+            return cost
         table = tables.get(advisory_id)
         if table is None:
             table = tables[advisory_id] = [None] * (high - low + 1)
@@ -822,6 +845,8 @@ def _lookahead(day, slots, deps, index, groups, releases, requires, deadline=mat
             cost = table[fix_by - low] = round(SCALE * _expected_weight(
                 1, advs[advisory_id], day, HORIZON_DAYS, fix_by))
         return cost
+
+    accepted_costs: dict = {}
 
     def new_cost(advisory_id):
         cost = new_costs.get(advisory_id)
@@ -835,8 +860,10 @@ def _lookahead(day, slots, deps, index, groups, releases, requires, deadline=mat
     clips: dict = {}
     info: dict = {}               # (deployment, package) -> (start, segments)
     for (deployment_id, package), (start, held) in groups.items():
-        held = tuple(sorted((a, low if f < low else high if f > high else f) for a, f in held))
-        held_of[(deployment_id, package)] = {a: held_cost(a, f) for a, f in held}
+        held = tuple(sorted((a, low if f < low else high if f > high else f,
+                             None if u is None else max(low, min(u, high)))
+                            for a, f, u in held))
+        held_of[(deployment_id, package)] = {a: held_cost(a, f, u) for a, f, u in held}
         key = (package, start, held)
         segs = curves.get(key)
         if segs is None:
