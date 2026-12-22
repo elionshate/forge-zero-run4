@@ -48,7 +48,7 @@ U31 Dashboard (stage 2 test ids) keeps working; `overdue`/`exploited`/`open` row
 
 U32 (from testsmith list) An amendment that widens ranges opens exposures from the amendment's day (the moment it takes effect: opened_day = amendment day unless that exposure already held earlier); one that narrows closes them at the amendment day; earlier days keep old coverage in as_of reads. Withdrawal closes exposures at its day; earlier days still show them.
 U33 Completed responses are never rewritten: a repeat of an earlier request returns exactly the first response (no new fields injected, e.g. no `accepted_until`/`amended_day` added to stored stage-3-era responses).
-U34 `GET /deployments/{id}` does not take `known` (unknown query param stays 422 as before). Duplicate `known`/`as_of` 422. Check order for /exposures: limit, after, as_of, known (then other params as before).
+U34 `GET /deployments/{id}` ignores unknown query params incl. `known` as in stage 3 (ruled; D24). Duplicate `known`/`as_of` 422. Check order for /exposures: limit, after, as_of, known (then other params as before).
 U35 Summary counts: `open_exposures` and `exploited_open` keep counting accepted exposures; `overdue` and `risk` exclude them (D21).
 U36 Acceptance of the same pair more than once: `accepted_until` = highest until among those covering the day; expired -> null. An acceptance does not close the exposure. Withdrawn advisory -> acceptance gives 409 not_exposed.
 U37 A late scan can open exposures in the past and remove ones; reads for past days change; current state unchanged when a later scan exists; the late scan never lowers `day`, and raises it only if its day is higher (it never is).
@@ -71,3 +71,4 @@ D23 Work split: ui-smith-backup builds `validate.py` + `main.py` only (Z3); code
 | Z2 | planner: accepted exposures left off (rule 4 over sets, §14), severity-by-day weights, robust to failed upgrades, timing | strategist | codesmith-backup (tests/test_planner_rev.py in-process) | U24,U25,U10,U22 | stage-4/app/planner.py | - | open | - |
 | Z3 | validators + routes for amendments, withdrawal, exploited `since`, acceptances, `known` query | ui-smith-backup | codesmith-backup (tests/test_rev_validation.py HTTP) | U1-U6,U17,U20,U21,U34 | stage-4/app/validate.py, main.py | - | open | - |
 | Z4 | Dockerfile/RUN.md for stage 4, host + isolated checks (stages 1-4), final isolated check | prover | - | U29-U31 | stage-4/Dockerfile, RUN.md | all | open | - |
+D24 /deployments/{id} keeps ignoring unknown query parameters (known included); main.py passes the raw query to service.read, which parses `known` (codesmith-backup).
