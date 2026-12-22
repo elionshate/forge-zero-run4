@@ -144,7 +144,9 @@ class H(BaseHTTPRequestHandler):
             else:
                 return self.fail(404, "not_found", "no such route")
             if method == "GET":
-                query = dict(parse_qsl(u.query, keep_blank_values=True))
+                pairs = parse_qsl(u.query, keep_blank_values=True)
+                query = dict(pairs)
+                query["__dups__"] = {k for k, _ in pairs if sum(1 for k2, _ in pairs if k2 == k) > 1}
                 status, body = SVC.read(caller, name, ids, query)
             else:
                 body = parse_json(raw)

@@ -28,6 +28,15 @@ class Deployment:
     windows: list           # list[int], as given
     packages: dict = field(default_factory=dict)   # pkg -> (key, text) running, text as the latest scan wrote it
     last_scan_day: Optional[int] = None
+    # as_of history: snapshots (day, criticality, windows tuple, packages dict, last_scan_day), at most one per day,
+    # days ascending in hist_days. A stored packages dict is never mutated afterwards (scan builds a new one).
+    history: list = field(default_factory=list)
+    hist_days: list = field(default_factory=list)
+
+    def __post_init__(self):
+        if not self.history:
+            self.history.append((0, self.criticality, tuple(self.windows), self.packages, self.last_scan_day))
+            self.hist_days.append(0)
 
 
 @dataclass
@@ -40,6 +49,8 @@ class Exposure:
     text: str               # running version text (latest scan)
     opened_day: int
     fix_by: int
+    versions: list = field(default_factory=list)    # [(day, key, text)] running version from opened_day on
+    closed_day: Optional[int] = None
 
 
 @dataclass
@@ -52,3 +63,6 @@ class State:
     advisories: dict = field(default_factory=dict)  # id -> Advisory
     exposures: dict = field(default_factory=dict)   # (dep_id, adv_id) -> Exposure (open only)
     plans: dict = field(default_factory=dict)       # day -> plan dict
+    requires: dict = field(default_factory=dict)    # (pkg, key) -> tuple[requires.Requirement] (absent = none)
+    closed_exposures: list = field(default_factory=list)   # Exposure objects with closed_day set
+    history_floor: int = 0                          # as_of below this is unknown (stage-2 import)

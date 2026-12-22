@@ -35,7 +35,7 @@ def setup_basic(sev=50):
 
 # ------------------------------------------------------------------ releases
 def test_release_created_shape():
-    assert release("libz", "1.2.0", 0) == (201, {"release": {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0}})
+    assert release("libz", "1.2.0", 0) == (201, {"release": {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0, "requires": []}})
 
 
 def test_release_duplicate_and_numeric_versions():
@@ -327,7 +327,7 @@ def test_exposure_shape_and_open_on_scan():
     scan("d1", [("libz", "1.0.0")], 4)
     assert exposures() == (200, {"exposures": [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz",
                                                  "version": "1.0.0", "opened_day": 4, "fix_by": 34,
-                                                 "exploited": False, "overdue": False}], "has_more": False})
+                                                 "exploited": False, "overdue": False, "via": ["libz"]}], "has_more": False})
 
 
 def test_exposure_opens_on_advisory_publication_day():
