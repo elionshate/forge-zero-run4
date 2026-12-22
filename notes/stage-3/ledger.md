@@ -22,10 +22,10 @@ T15 Dashboard from stage 2 unchanged (still must pass); stage-1/stage-2 suites p
 ## Work items
 | ID | Item | Builder | Test author | Reqs | Files | depends-on | Status | Last commit |
 |----|------|---------|-------------|------|-------|------------|--------|-------------|
-| Y1 | requires.py pure: validate requires, resolve requirements, holds, via/top-level, rule-3 check of an upgrade set, closure enumeration helper | ui-smith-backup | codesmith-backup (tests/test_requires.py) | T1,T3,T4,T6 | stage-3/app/requires.py | - | open | - |
-| Y2 | planner with rule 3/4 sets, §14 policy, better search | strategist | ui-smith-backup (tests/test_planner_dep.py) | T6-T8,T14 | stage-3/app/planner.py | Y1 api | open | - |
-| Y3 | service: requires on releases, via on exposures, history + as_of (exposures, summary, deployments), stage-2 import, export v3, plan wiring | codesmith-backup | testsmith-backup (tests/test_dep_api.py black-box) | T1,T2,T5,T9-T13,T15 | stage-3/app/service.py, store.py, validate.py, domain.py, main.py | Y1 | open | - |
-| Y4 | Dockerfile/RUN.md, checks | prover | - | T14 | stage-3/Dockerfile, RUN.md | all | open | - |
+| Y1 | requires.py pure: validate requires, resolve requirements, holds, via/top-level, rule-3 check of an upgrade set, closure enumeration helper | ui-smith-backup | codesmith-backup (tests/test_requires.py) | T1,T3,T4,T6 | stage-3/app/requires.py | - | accepted, main 830b279 | 830b279 |
+| Y2 | planner with rule 3/4 sets, §14 policy, better search | strategist | ui-smith-backup (tests/test_planner_dep.py) | T6-T8,T14 | stage-3/app/planner.py | Y1 api | accepted, main 830b279 | 830b279 |
+| Y3 | service: requires on releases, via on exposures, history + as_of (exposures, summary, deployments), stage-2 import, export v3, plan wiring | codesmith-backup | testsmith-backup (tests/test_dep_api.py black-box) | T1,T2,T5,T9-T13,T15 | stage-3/app/service.py, store.py, validate.py, domain.py, main.py | Y1 | accepted, main 830b279 | 830b279 |
+| Y4 | Dockerfile/RUN.md, checks | prover | - | T14 | stage-3/Dockerfile, RUN.md | all | accepted, main 830b279 | 830b279 |
 Interface note first: codesmith-backup writes notes/stage-3/interfaces.md (requires.py API, State fields for requires and history, planner input extension).
 
 ## Decisions
@@ -35,3 +35,5 @@ D15 Dashboard unchanged in stage 3 (no new data-testid); its `exposures` rows st
 D16 Stage-2 import: as_of lower bound = import document's highest day; a native stage-3 history (own exports) covers all days.
 ## Known gaps
 none yet
+
+**Stage 3 status:** all items accepted; main 830b279; host s3-01 and isolated s3-final pass (stages 1-3), prover suite 2854 passed/0 failed; inspector coverage 34/34 mapped; testsmith coverage e3168dc. Pending: strategist final measurement, then stage-4 copy.
