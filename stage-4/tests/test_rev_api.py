@@ -1362,3 +1362,217 @@ def test_U30_volume_every_new_operation_stays_under_a_second():
         assert timed("GET", "/summary" + qs, OPS)[0] == 200, qs
     assert timed("GET", "/deployments/v1?as_of=120", OPS)[0] == 200
     assert timed("POST", "/plans", OPS, {"day": days, "slots": 50})[0] == 201
+
+
+# ================================================================ gap tests (last spec re-read)
+def test_gap_amendment_that_removes_then_re_adds_coverage_makes_a_new_exposure():
+    world()
+    adv(ranges=[rng(None, "1.1.0")], sev=75, day=1)
+    scan(day=2)
+    amend(day=4, ranges=[rng("1.1.0", "1.3.0")])                   # removes coverage of 1.0.0
+    amend(day=8, ranges=[rng(None, "1.1.0")])                      # adds it back
+    assert view(exps()) == [("d1", 8, 38, "1.0.0")]
+    assert view(at(3)) == [("d1", 2, 32, "1.0.0")] and at(4) == [] and at(7) == []
+    assert view(at(8)) == [("d1", 8, 38, "1.0.0")]
+
+
+def test_gap_amendment_back_to_original_ranges_through_a_different_range_set_is_one_exposure():
+    world()
+    adv(ranges=[rng(None, "1.1.0")], sev=75, day=1)
+    scan(day=2)
+    amend(day=4, ranges=[rng(None, "1.0.1"), rng("1.2.0", "1.3.0")])      # still covers 1.0.0, different shape
+    assert view(exps()) == [("d1", 2, 32, "1.0.0")]
+
+
+def test_gap_withdrawn_advisory_with_acceptances_shows_nothing_but_keeps_the_past():
+    acc_world()
+    accept(until=40, day=5)
+    accept("d3", token=T2, day=5, until=40)
+    withdraw(day=8)
+    assert exps() == [] and summ()["open_exposures"] == 0 and summ()["risk"] == 0
+    assert by_dep(at(6))["d1"]["accepted_until"] == 40 and by_dep(at(6))["d1"]["overdue"] is False
+    assert summ("?as_of=6") == {"day": 6, "open_exposures": 2, "overdue": 0, "exploited_open": 0, "risk": 0}
+    err(call("POST", "/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "A1", "until": 50, "day": 9}),
+        409, "not_exposed")
+    assert call("POST", "/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "A1", "until": 40, "day": 5},
+                key="never-used")[0] == 409                              # day 5 < highest 8
+
+
+def test_gap_acceptance_then_amendment_that_closes_and_reopens_keeps_covering_the_pair():
+    acc_world()
+    accept(until=60, day=5)
+    amend(day=6, ranges=[rng("1.1.0", "1.3.0")])
+    amend(day=9, ranges=[rng(None, "1.1.0")])
+    e = by_dep(exps())["d1"]
+    assert e["opened_day"] == 9 and e["accepted_until"] == 60 and e["overdue"] is False
+    assert by_dep(at(7)).get("d1") is None
+
+
+def test_gap_late_scan_with_the_same_day_as_an_existing_scan_of_that_deployment():
+    late_world(30)
+    scan(ver="1.1.0", day=18)
+    scan(ver="1.0.0", day=25)
+    scan(ver="1.0.0", day=18)                                      # equal day to the first scan, accepted later
+    assert dep_now("d1")["last_scan_day"] == 25
+    assert view(exps()) == [("d1", 18, 48, "1.0.0")]               # the later-accepted day-18 scan wins until day 25
+    assert view(at(20)) == [("d1", 18, 48, "1.0.0")]
+    assert at(17) == []
+
+
+def test_gap_late_scan_exactly_at_the_limit_with_other_deployments_scans_in_between():
+    late_world(30)
+    scan("d1", ver="1.0.0", day=16)
+    scan("d3", ver="1.0.0", day=30)
+    scan("d2", ver="1.0.0", day=16)
+    err(call("POST", "/deployments/d2/scans", SCAN, {"day": 15, "packages": []}), 409, "stale_time")
+    assert sorted(view(exps())) == [("d1", 16, 46, "1.0.0"), ("d2", 16, 46, "1.0.0"), ("d3", 30, 60, "1.0.0")]
+
+
+def test_gap_known_on_summary_matches_known_on_exposures_for_every_cut():
+    known_world()
+    for as_of in (20, 22, 25, 27):
+        for kn in range(max(as_of, 20), 29):
+            es = k(as_of, kn)
+            sm = ks(as_of, kn)
+            assert sm["open_exposures"] == len(es) and sm["day"] == as_of
+            assert sm["exploited_open"] == sum(1 for e in es if e["exploited"])
+            assert sm["overdue"] == sum(1 for e in es if e["overdue"])
+
+
+def test_gap_completed_responses_are_never_rewritten_by_later_amendments():
+    world()
+    b = {"advisory_id": "A1", "package": "libz", "ranges": [rng(None, "1.1.0")], "severity": 75, "likelihood": 1,
+         "day": 1}
+    r1 = call("POST", "/advisories", FEED, b, key="pub-k")
+    assert r1[0] == 201
+    amend(day=3, severity=95)
+    withdraw(day=4)
+    assert call("POST", "/advisories", FEED, b, key="pub-k") == r1
+    assert r1[1]["advisory"]["severity"] == 75 and r1[1]["advisory"]["withdrawn_day"] is None
+    f1 = call("POST", "/deployments/d1/scans", SCAN, {"day": 5, "packages": []}, key="scan-k")
+    amend2 = call("GET", "/advisories/A1", OPS)[1]["advisory"]
+    assert call("POST", "/deployments/d1/scans", SCAN, {"day": 5, "packages": []}, key="scan-k") == f1
+    assert amend2["withdrawn_day"] == 4
+
+
+def test_gap_since_with_as_of_and_known_together():
+    world()
+    adv(sev=50, day=1)
+    scan(day=4)
+    tick(10)
+    flag(day=12, since=6)
+    assert at(5)[0]["exploited"] is False and at(6)[0]["exploited"] is True
+    assert k(8, 10)[0]["exploited"] is False                       # flag (day 12) was made after day 10's cut
+    assert k(8, 12)[0]["exploited"] is True
+    assert ks(8, 10)["exploited_open"] == 0 and ks(8, 12)["exploited_open"] == 1
+
+
+def test_gap_accepted_exposure_remains_in_the_dashboardless_listing_filters():
+    acc_world()
+    accept(until=40, day=12)
+    assert [e["deployment_id"] for e in exps("?deployment_id=d1")] == ["d1"]
+    assert exps("?deployment_id=d1")[0]["accepted_until"] == 40
+
+
+# ---------------------------------------------------------------- stage-1 and stage-2 exports still import
+def start_service(path, what):
+    if not (path / "app" / "main.py").exists():
+        pytest.skip(f"{what} service source not found")
+    port = free_port()
+    env = dict(os.environ, PORT=str(port), DATA_DIR=tempfile.mkdtemp())
+    proc = subprocess.Popen([sys.executable, str(path / "app" / "main.py")], cwd=str(path), env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    svc = Svc(port, proc)
+    for _ in range(100):
+        try:
+            if svc.call("GET", "/health")[0] == 200:
+                return svc
+        except Exception:
+            time.sleep(0.1)
+    proc.kill()
+    pytest.fail(f"{what} service did not start")
+
+
+def stop_service(svc):
+    svc.proc.terminate()
+    try:
+        svc.proc.wait(5)
+    except Exception:
+        svc.proc.kill()
+
+
+STAGE2 = Path(__file__).resolve().parents[2] / "stage-2"
+STAGE1 = Path(__file__).resolve().parents[2] / "stage-1"
+
+
+def old_history(svc, eco=None):
+    from http_helpers import DEFAULT_DEPS
+    assert svc.call("POST", "/_test/reset", body=reset_body(deployments=[
+        dict(d, windows=list(range(7))) for d in DEFAULT_DEPS]))[0] == 204
+    log = []
+
+    def post(path, tok, body, key):
+        r = svc.call("POST", path, tok, body, key)
+        log.append((path, tok, body, key, r))
+        return r
+
+    def e(b):
+        return dict(b, ecosystem=eco) if eco else b
+    for v in (["1.0", "2.0"] if eco else ["1.0.0", "1.1.0"]):
+        assert post("/releases", FEED, e({"package": "libz", "version": v, "day": 0}), f"r{v}")[0] == 201
+    assert post("/advisories", FEED, e({"advisory_id": "A1", "package": "libz",
+                                         "ranges": [rng(None, "2.0" if eco else "1.1.0")], "severity": 95,
+                                         "likelihood": 1, "day": 1}), "adv1")[0] == 201
+    assert post("/deployments/d1/scans", SCAN, {"day": 2, "packages": [e({"package": "libz",
+                                                                          "version": "1.0" if eco else "1.0.0"})]},
+                "s1")[0] == 200
+    assert post("/advisories/A1/exploited", FEED, {"day": 3}, "e1")[0] == 200
+    assert post("/releases", FEED, e({"package": "tick", "version": "1.0" if eco else "1.0.0", "day": 9}),
+                "t9")[0] == 201
+    assert post("/releases", FEED, e({"package": "libz", "version": "1.0" if eco else "1.0.0", "day": 9}),
+                "dup")[0] == 409
+    return log
+
+
+@pytest.mark.parametrize("src,eco", [(STAGE1, None), (STAGE2, "heron")])
+def test_gap_older_exports_import_replay_exactly_and_continue(src, eco):
+    svc = start_service(src, src.name)
+    try:
+        log = old_history(svc, eco)
+        summary_old = svc.call("GET", "/summary", OPS)[1]
+        exp_old = svc.call("GET", "/exposures", OPS)[1]["exposures"]
+        s, doc = svc.call("GET", "/_test/export")
+        assert s == 200
+    finally:
+        stop_service(svc)
+    reset()
+    assert call("POST", "/_test/import", body=doc)[0] == 204
+    for path, tok, body, key, first in log:
+        assert call("POST", path, tok, body, key=key) == first, path
+    assert summ() == summary_old
+    now = exps()
+    assert [(e["deployment_id"], e["opened_day"], e["fix_by"], e["exploited"]) for e in now] == \
+           [(e["deployment_id"], e["opened_day"], e["fix_by"], e["exploited"]) for e in exp_old]
+    assert all(e["via"] == ["libz"] and e["accepted_until"] is None for e in now)
+    a = adv_get()
+    assert a["amended_day"] is None and a["withdrawn_day"] is None and a["exploited_day"] == 3
+    rr = call("POST", "/releases", FEED, {"package": "more", "version": "1.0" if eco else "1.0.0", "day": 10}
+              | ({"ecosystem": eco} if eco else {}))
+    assert rr[0] == 201 and rr[1]["release"]["requires"] == []
+    # the new features work on the imported quarter
+    amend(day=11, severity=40)
+    assert exps()[0]["fix_by"] == 2 + 90
+
+
+def test_gap_stage2_import_keeps_the_as_of_and_known_floors():
+    svc = start_service(STAGE2, "stage-2")
+    try:
+        old_history(svc, "heron")
+        s, doc = svc.call("GET", "/_test/export")
+    finally:
+        stop_service(svc)
+    reset()
+    assert call("POST", "/_test/import", body=doc)[0] == 204
+    err(call("GET", "/exposures?as_of=5", OPS), 422, "validation_failed")
+    assert call("GET", "/exposures?as_of=9", OPS)[0] == 200
+    err(call("GET", "/exposures?as_of=9&known=8", OPS), 422, "validation_failed")
