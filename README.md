@@ -18,6 +18,7 @@ It reached **all four stages**, and each stage closed with a passing isolated ch
 | Path | What it is |
 |---|---|
 | [`FACTORY.md`](FACTORY.md) | The factory: seats, setup, design choices, cost, time, and how it catches bad work |
+| [Run 4 presentation (PDF)](FORGE-ZERO-Exposure-Run-4.pdf) | Illustrated account of the judged run and the three development runs that shaped it |
 | [`mandates/`](mandates/) | One mandate per seat, each starting with its harness, model and effort |
 | [`room.json`](room.json) | The judged room, downloaded unchanged from Band (full transcript) |
 | [`usage.json`](usage.json) | Tokens per model used by the seats (see FACTORY.md, "Cost") |
