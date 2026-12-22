@@ -37,3 +37,5 @@ D16 Stage-2 import: as_of lower bound = import document's highest day; a native 
 none yet
 
 **Stage 3 status:** all items accepted; main 830b279; host s3-01 and isolated s3-final pass (stages 1-3), prover suite 2854 passed/0 failed; inspector coverage 34/34 mapped; testsmith coverage e3168dc. Pending: strategist final measurement, then stage-4 copy.
+
+**Stage 3 final measurement (strategist, main 830b279):** world_3 seeds 1201-1212 standard/shared/staggered incl. largest: lookahead beat baseline in all runs (means 68.1/77.2/78.6), no broken run, slowest request 0.19 s, max-volume planner 0.17-0.21 s lookahead; stage 3 closed.
