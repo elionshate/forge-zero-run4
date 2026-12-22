@@ -29,11 +29,11 @@ Open points decided: see D6-D9.
 ## Work items
 | ID | Item | Builder | Test author | Reqs | Files | depends-on | Status | Last commit |
 |----|------|---------|-------------|------|-------|------------|--------|-------------|
-| X1 | versions per ecosystem: parse(eco,text)->canonical sort key or ValueError; compare; same-version | ui-smith-backup | codesmith-backup (tests/test_versions_eco.py) | S6-S11 | stage-2/app/versions.py | - | open | - |
-| X2 | service/domain/store/validate: ecosystem plumbing, yanks, freezes, stage-1 import, exports, wiring planner & dashboard route | codesmith-backup | testsmith-backup (tests/test_eco_api.py black-box) | S1-S8,S13-S15,S19,S20 | stage-2/app/main.py, service.py, store.py, validate.py, domain.py | X1 | open | - |
-| X3 | planner: ecosystems, shared slots, yanks, freezes, better policy | strategist | ui-smith-backup (tests/test_planner_eco.py invariants checker, slots-sharing) | S12,S18 | stage-2/app/planner.py | interfaces note | open | - |
-| X4 | dashboard page /dashboard (single self-contained HTML/CSS/JS, module app/dashboard.py) | ui-smith-backup | testsmith-backup (tests/test_dashboard.py) | S16,S17 | stage-2/app/dashboard.py | X2 (API shapes) | open | - |
-| X5 | Dockerfile/RUN.md updates, checks | prover | - | S20 | stage-2/Dockerfile, RUN.md | all | open | - |
+| X1 | versions per ecosystem: parse(eco,text)->canonical sort key or ValueError; compare; same-version | ui-smith-backup | codesmith-backup (tests/test_versions_eco.py) | S6-S11 | stage-2/app/versions.py | - | accepted | main 50f2135 |
+| X2 | service/domain/store/validate: ecosystem plumbing, yanks, freezes, stage-1 import, exports, wiring planner & dashboard route | codesmith-backup | testsmith-backup (tests/test_eco_api.py black-box) | S1-S8,S13-S15,S19,S20 | stage-2/app/main.py, service.py, store.py, validate.py, domain.py | X1 | accepted | main 50f2135 |
+| X3 | planner: ecosystems, shared slots, yanks, freezes, better policy | strategist | ui-smith-backup (tests/test_planner_eco.py invariants checker, slots-sharing) | S12,S18 | stage-2/app/planner.py | interfaces note | accepted | main 50f2135 |
+| X4 | dashboard page /dashboard (single self-contained HTML/CSS/JS, module app/dashboard.py) | ui-smith-backup | testsmith-backup (tests/test_dashboard.py) | S16,S17 | stage-2/app/dashboard.py | X2 (API shapes) | accepted | main 50f2135 |
+| X5 | Dockerfile/RUN.md updates, checks | prover | - | S20 | stage-2/Dockerfile, RUN.md | all | accepted | main 50f2135 |
 Interface note first: codesmith-backup writes notes/stage-2/interfaces.md (package key (eco,name); version objects; planner input shapes incl. yanks/freezes) so strategist, ui-smith-backup can proceed in parallel.
 
 ## Decisions
@@ -48,3 +48,5 @@ D10 "ecosystem": null → 422. Freeze/yank `day` participates in stale_time and 
 D11 testsmith-backup independent list merged (reqs-testsmith.md 09f0b84): no other gaps.
 D9 (revised, inspector mandate wins): dashboard markup/style/script are readable files stage-2/app/static/dashboard.html, dashboard.css, dashboard.js; app/dashboard.py only routes and reads them; no markup/CSS/JS as strings in server code; still no external hosts. Inspector screenshots states at 1280 and 375 px into notes/stage-2/screens/.
 D12 S9 corrected: wren numeric identifier is newer than an alphanumeric one (spec "Versions" wren rule 3); my earlier wording was wrong.
+
+Stage-2 status: X1-X4 accepted and merged (main 50f2135); host check s2-01 pass; isolated s2-final4 pass (stages 1 and 2). Known gaps: none. Docker credential helper in WSL needs a DOCKER_CONFIG without credsStore for isolated runs.
