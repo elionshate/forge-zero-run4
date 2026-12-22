@@ -708,10 +708,15 @@ def test_U17_known_with_as_of_returns_the_usual_shapes():
     assert s["day"] == 3 and set(s) == {"day", "open_exposures", "overdue", "exploited_open", "risk"}
 
 
-def test_U34_known_is_not_taken_by_a_single_deployment():
+def test_U34_known_is_ignored_by_a_single_deployment():
+    # ruling: GET /deployments/{id} keeps its stage-3 behaviour and ignores unknown query parameters, known included
     known_world()
-    err(get("/deployments/d1", "?known=3"), 422, "validation_failed")
-    err(get("/deployments/d1", "?as_of=3&known=3"), 422, "validation_failed")
+    plain = get("/deployments/d1", "")
+    assert plain[0] == 200
+    assert get("/deployments/d1", "?known=3") == plain
+    assert get("/deployments/d1", "?known=zz") == plain
+    r = get("/deployments/d1", "?as_of=3&known=3")
+    assert r[0] == 200 and r[1] == get("/deployments/d1", "?as_of=3")[1]
     assert get("/deployments/d1", "?as_of=3")[0] == 200
     err(get("/deployments/nope", "?known=3"), 404, "not_found")             # path ids first
     err(get("/deployments/d3", "?known=3", T1), 404, "not_found")
