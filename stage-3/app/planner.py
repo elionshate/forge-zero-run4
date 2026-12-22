@@ -789,7 +789,7 @@ def _fewest(ctx, plan, package, advisory_id, keys, newer, most=6):  # pylint: di
 
 SET_TRIES = 3             # closing versions tried per (deployment, package) for a set
 SET_NODES = 12000         # search nodes for set candidates in all (most valuable pairs first)
-BUDGET_S = 0.1            # after this many seconds the lookahead stops optional work
+BUDGET_S = 0.06            # after this many seconds the lookahead stops optional work
 
 
 def _lookahead(day, slots, deps, index, groups, releases, requires, deadline=math.inf) -> list:  # pylint: disable=too-many-locals,too-many-statements,too-many-branches,too-many-arguments,too-many-positional-arguments
@@ -928,7 +928,9 @@ def _lookahead(day, slots, deps, index, groups, releases, requires, deadline=mat
             break
         pkg = packages[package]
         ctx = ctxs[deployment_id]
-        for _, i in cand[:SET_TRIES]:
+        tries = [i for _, top in cand for i in range(top, -1, -1)
+                 if _gain_at(info[(deployment_id, package)][1], i) is not None][:SET_TRIES]
+        for i in tries:
             found = _search(ctx, {}, (package, pkg.releases[i]), newer, lambda c: True,
                             SEARCH_CAP // 4, newest_first=True, pool=pool)
             if found and len(found) > 1:
@@ -1190,28 +1192,47 @@ def _fill(plan, slots, groups, info, packages, ctxs, newer, classes, sets, allow
                         touched.add(deployment_id)
                         changed = True
         searched = False
-        if plan.used < slots:
-            for (deployment_id, package), (start, segs, _) in sorted(
-                    info.items(), key=lambda kv: str(kv[0])):
-                if package in plan.moves.get(deployment_id, ()) or plan.used >= slots:
+        # rule 4 while slots are left; once they are full, the sets that cost nothing: moves
+        # to versions of shared packages already planned (S21 for sets)
+        full = plan.used >= slots
+
+        def free_newer(ctx, package):
+            return [v for v in newer(ctx, package) if (package, v) in plan.shared]
+        for (deployment_id, package), (start, segs, _) in sorted(
+                info.items(), key=lambda kv: str(kv[0])):
+            if package in plan.moves.get(deployment_id, ()):
+                continue
+            if full:
+                if package not in planned_at or (dirty is not None and
+                                                 deployment_id not in dirty):
                     continue
-                pkg = packages[package]
-                ctx = ctxs[deployment_id]
-                base = plan.moves.get(deployment_id, {})
-                for lo, hi, gain in segs:
-                    if gain is None:
-                        continue
-                    found = None
-                    for i in range(lo, hi):
-                        found = _search(ctx, base, (package, pkg.releases[i]), newer,
-                                        plan.fits, SEARCH_CAP)
-                        if found:
-                            break
+            elif plan.used >= slots:
+                continue
+            pkg = packages[package]
+            ctx = ctxs[deployment_id]
+            base = plan.moves.get(deployment_id, {})
+            found = None
+            for lo, hi, gain in segs:
+                if gain is None:
+                    continue
+                if full:
+                    indices = sorted(i for i in planned_at[package] if lo <= i < hi)
+                else:
+                    indices = range(lo, hi)
+                for i in indices:
+                    found = _search(ctx, base, (package, pkg.releases[i]),
+                                    free_newer if full else newer, plan.fits, SEARCH_CAP)
                     if found:
-                        plan.add(deployment_id, found)
-                        changed = True
-                        searched = True
                         break
+                if found:
+                    break
+            if found:
+                plan.add(deployment_id, found)
+                changed = True
+                if full:
+                    touched.add(deployment_id)
+                else:
+                    searched = True
         if not changed:
             return
         dirty = None if searched else touched
