@@ -1,0 +1,58 @@
+# Stage 4 ledger (revisions, late scans, accepted risk)
+
+Spec: `notes/stage-4/spec.md`. Starts from stage-3 service (main e536b81 has `stage-4/` = copy of `stage-3/`).
+§N = stage-1.md; stage-2/3 section names as in their specs. Stage 4 weighs most (40% of Exposure).
+
+## Requirements
+
+### Amendments / withdrawals
+U1 `POST /advisories/{id}/amendments` (feed): body `day` + at least one of `ranges` (1..10 ranges as §7, in the advisory's ecosystem order) and `severity` (int 0..100). Neither -> 422; unknown field -> 422; wrong types -> 422. 200 `{"advisory": {...}}`. Unknown id 404. Needs Idempotency-Key (missing/invalid 422). Caller other than feed 403, bad token 401.
+U2 `POST /advisories/{id}/withdrawal` (feed): body `day` only (anything else 422). 200 `{"advisory": {...}}`. Idempotency-Key as §12.
+U3 Amend / withdraw / flag (exploited) of an already withdrawn advisory: `409 withdrawn`. (Check order: token, caller, path ids, body, repeated key, stale_time, then state.)
+U4 Advisory record shows current `ranges` and `severity`, and ALWAYS carries `amended_day` (day of last amendment or null) and `withdrawn_day` (or null) - in every response that shows an advisory (publish 201, flag, GET, amendment, withdrawal). `published_day`, `likelihood` unchanged by amendments.
+U5 Amendment/withdrawal `day` follows §3: lower than highest accepted day -> 409 stale_time; raises highest accepted day on 200.
+### Exploited late
+U6 `POST /advisories/{id}/exploited` may carry `since`: integer 0..flag `day` (inclusive); else (negative, > day, bool, string, float) 422. `since` < advisory `published_day` -> 409 before_publication. `exploited_day` becomes `since`; without `since` it is the flag's `day`. Already exploited -> 409 already_exploited still. Without `since` behaviour as stage 1.
+U7 An earlier `exploited_day` makes weights/`exploited` of earlier days read (as_of) reflect it (exploited iff exploited_day <= day read).
+### Exposures over time
+U8 Requests are ordered by `day`, same-day by acceptance order ("moments"). A deployment runs at a moment what its last scan up to that moment reported (by day, then acceptance order). Advisory has at a moment the ranges/severity of its last amendment up to that moment, else published values; covers nothing before publication or after withdrawal.
+U9 An exposure runs from the moment rule 2 starts to hold until it stops; `opened_day` = day of its first moment. Closing and holding again = a new exposure (new `opened_day`).
+U10 Rule 5 replaced: `fix_by = opened_day + days(severity of the advisory on the day read)` (§9 table; day read = highest accepted day, or `as_of`). So an amendment of severity moves `fix_by` of open exposures; reading as_of before the amendment shows old severity. Weight (§11) uses severity on the day read too.
+U11 `overdue` = day read > fix_by (and not accepted, U22). An open exposure = one that holds now (end of highest accepted day).
+U12 "Reading the past" shows each day as known now, including what late scans received afterwards say about it (late scans / amendments / since reach back into as_of reads; as_of reads of deployments too: package set = latest scan by day <= as_of, `last_scan_day` = highest scan day <= as_of or null).
+### Late scans
+U13 A scan's `day` may be up to 14 below the highest accepted day (`day >= highest-14`); lower -> 409 stale_time. Every other request keeps §3's rule (stale if < highest accepted day). Repeats recognised before stale_time (§12).
+U14 A scan with a lower day than another scan of the same deployment changes what it runs only until the later scan: running set = scan with highest day (equal days: later accepted wins). `last_scan_day` = highest scan day of the deployment (not the latest accepted).
+U15 A late scan does NOT lower the highest accepted day; it does not raise it either unless day higher.
+U16 Late scan validation as before (unknown_release 409 etc.); release existence is checked against releases accepted so far (D17).
+### known
+U17 `GET /exposures` and `GET /summary` accept `known` together with `as_of`: integer from `as_of` to highest accepted day inclusive. Else 422 validation_failed; `known` without `as_of` -> 422; checked AFTER as_of's own validation (and after limit/after for exposures).
+U18 With `known` the answer shows day `as_of` as known at end of day `known`: as if the only requests made were those accepted before the service first accepted a request with `day` > `known` (acceptance-order prefix; only 200/201 requests count). Late scans accepted after such a request are excluded; amendments, severity, exploited `since`, acceptances, changes, yanks likewise.
+U19 After import of a stage-3 export (U29): `known` must also be >= the highest day the document records; lower -> 422.
+### Acceptances
+U20 `POST /acceptances` (team own deployments, ops; feed/scanner 403): body `deployment_id`, `advisory_id`, `until`, `day`; all required, unknown fields 422; `until` int >= `day` else 422. 201 `{"acceptance": {"deployment_id","advisory_id","from": day,"until"}}`. Idempotency-Key as §12 (retry returns first response; same key different body 409 idempotency_key_reuse).
+U21 Unknown deployment, or another team's deployment to a team -> 404 not_found. Advisory (incl. unknown advisory) to which the deployment has NO open exposure (now, at highest accepted day) -> 409 not_exposed. stale_time per §3.
+U22 Exposure is accepted on day d when an acceptance of its deployment+advisory has from <= d <= until. Every exposure record carries `accepted_until`: highest `until` among acceptances covering the day read, else null (also in as_of / known reads). On an accepted day: `overdue` false and weight 0 (summary `overdue` and `risk` exclude it). It stays open (counts in `open_exposures`; `exploited` still true and counts in `exploited_open`).
+U23 Acceptances are per (deployment, advisory), not per exposure instance: they cover a later new exposure of the same pair too.
+U24 Rule 4 does not count an exposure accepted on the plan's day (planner must not spend slots only for accepted exposures; rule 4 over sets ignores them). §14 policy list leaves them off.
+### Failing upgrades
+U25 A plan upgrade may not be carried out: the deployment keeps what it ran; the service takes only scans as truth (rule 1); a later scan reporting no change opens/closes nothing. Plans are never re-made (one per day); the same upgrade may be planned again later. Planner is robust to this (strategist: lookahead does not depend on success).
+### Upgrades / state
+U26 `POST /_test/import` accepts a stage-3 export: advisories never amended/withdrawn (amended_day/withdrawn_day null), no acceptances, quarter continues; response completed before the export repeated exactly. Stage-1 and stage-2 exports still accepted (earlier stages' upgrade checks).
+U27 After import of a stage-3 export: scan with day < highest day recorded in the document -> 409 stale_time (late-scan allowance does not reach below the imported day); `known` below that day -> 422. (as_of floor of stage 3 for stage-2 imports stays.)
+U28 Export v4 must restore a stage-4 service exactly (including acceptance order/known behaviour, late scans, amendments, acceptances, completed responses); a restart (kill -9) loses nothing that a response promised.
+### Cross-cutting
+U29 Stage 1-3 behaviour unchanged where not restated (ecosystems, versions, yank, freeze, requires, via, as_of, dashboard, tokens, idempotency, error order).
+U30 Performance: 1 s per request at spec §2 volume (300 deployments x 30 packages, 600 advisories, 3000 releases, 180 days): late scan, amendment, withdrawal, `since` flag, acceptance, `known` reads (the costly one), plans <= 0.25 s at max volume.
+U31 Dashboard (stage 2 test ids) keeps working; `overdue`/`exploited`/`open` row states use the new accepted-aware `overdue` (D19).
+
+## Decisions
+D17 Release existence for a scan (unknown_release) is checked against releases accepted so far, regardless of the scan's day.
+D18 Check order for state errors on advisory ops: withdrawn first, then already_exploited, then before_publication (for exploited); stale_time before all of them.
+D19 Dashboard unchanged; its state cell uses the exposure's `overdue` (accepted -> not overdue).
+D20 `known` prefix cut is by acceptance order over accepted (200/201) mutating requests, including plans, tokens, etc.
+
+## Work items
+| ID | What | Builder | Test author | Reqs | Files | depends-on | Status | Last commit |
+|---|---|---|---|---|---|---|---|---|
+| (to be filled after testsmith's independent list is compared) | | | | | | | | |
