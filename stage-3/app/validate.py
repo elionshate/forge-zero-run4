@@ -2,6 +2,7 @@
 import re
 
 from . import versions as VS
+from . import requires as RQ
 
 NAME = re.compile(r"\A[a-z0-9][a-z0-9-]{0,63}\Z")
 ID = re.compile(r"\A[A-Za-z0-9_.:-]{1,64}\Z")
@@ -66,11 +67,13 @@ def eco(b):
 
 
 def release(b):
-    obj(b, ["package", "version", "day"], ["ecosystem"])
+    obj(b, ["package", "version", "day"], ["ecosystem", "requires"])
     e = eco(b)
     text = b["version"]
-    return {"ecosystem": e, "package": name(b["package"]), "key": VS.parse(e, text), "text": text,
-            "day": day(b["day"])}
+    pkg = name(b["package"])
+    raw = b.get("requires", [])
+    return {"ecosystem": e, "package": pkg, "key": VS.parse(e, text), "text": text,
+            "day": day(b["day"]), "requires": RQ.validate_requires(e, raw, pkg), "raw_requires": raw}
 
 
 def advisory(b):

@@ -75,7 +75,7 @@ def test_R14_ops_reads_all_deployments():
 def test_R16_release_created():
     s, b = call("POST", "/releases", FEED, {"package": "libz", "version": "1.2.0", "day": 0})
     assert s == 201
-    assert b == {"release": {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0}}
+    assert b == {"release": {"ecosystem": "plain", "package": "libz", "version": "1.2.0", "day": 0, "requires": []}}
 
 
 def test_R16_duplicate_release_409_other_pairs_fine():
@@ -215,7 +215,7 @@ def test_R17_publication_opens_exposure_for_scanned_deployment():
     advisory("A1", "libz", [rng("1.0.0", "1.2.0")], sev=95, day=5)
     ex = exposures()["exposures"]
     assert ex == [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz", "version": "1.0.0",
-                   "opened_day": 5, "fix_by": 12, "exploited": False, "overdue": False}]
+                   "opened_day": 5, "fix_by": 12, "exploited": False, "overdue": False, "via": ["libz"]}]
 
 
 # ---------------------------------------------------------------- R18 exploited / GET advisory (§7)
@@ -468,7 +468,7 @@ def test_R22_fix_by_offsets(sev, off):
     scan("d1", [("libz", "1.0.0")], 4)
     assert exposures()["exposures"] == [
         {"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "plain", "package": "libz", "version": "1.0.0",
-         "opened_day": 4, "fix_by": 4 + off, "exploited": False, "overdue": False}]
+         "opened_day": 4, "fix_by": 4 + off, "exploited": False, "overdue": False, "via": ["libz"]}]
 
 
 def test_R22_overdue_strictly_after_fix_by():

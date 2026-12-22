@@ -96,7 +96,7 @@ def reset_deps(n=4):
 # ================================================================ S1 / S2 / S3 ecosystem plumbing
 def test_S1_default_ecosystem_is_plain_and_field_always_emitted():
     s, b = call("POST", "/releases", FEED, {"package": "libz", "version": "1.0.0", "day": 0})
-    assert s == 201 and b == {"release": {"ecosystem": "plain", "package": "libz", "version": "1.0.0", "day": 0}}
+    assert s == 201 and b == {"release": {"ecosystem": "plain", "package": "libz", "version": "1.0.0", "day": 0, "requires": []}}
     s, b = call("POST", "/releases", FEED, {"ecosystem": "plain", "package": "libz", "version": "1.0.1", "day": 0})
     assert s == 201 and b["release"]["ecosystem"] == "plain"
 
@@ -186,7 +186,7 @@ def test_S3_advisory_and_exposure_and_deployment_carry_ecosystem():
     scan("d1", [("heron", "libz", "1.9")], 2)
     e = exps()
     assert e == [{"deployment_id": "d1", "advisory_id": "A1", "ecosystem": "heron", "package": "libz",
-                  "version": "1.9", "opened_day": 2, "fix_by": 9, "exploited": False, "overdue": False}]
+                  "version": "1.9", "opened_day": 2, "fix_by": 9, "exploited": False, "overdue": False, "via": ["libz"]}]
     assert call("GET", "/advisories/A1", OPS)[1]["advisory"]["ecosystem"] == "heron"
     assert call("GET", "/deployments/d1", OPS)[1]["deployment"]["packages"] == [
         {"ecosystem": "heron", "package": "libz", "version": "1.9"}]

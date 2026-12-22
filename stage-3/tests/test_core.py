@@ -696,7 +696,7 @@ def test_R11_chunked_request_body_is_read():
     body = _j.dumps({"package": "chunky", "version": "1.2.3", "day": 1}).encode()
     s, b = _chunked_post("/releases", FEED, body)
     assert s == 201, (s, b)
-    assert b == {"release": {"ecosystem": "plain", "package": "chunky", "version": "1.2.3", "day": 1}}
+    assert b == {"release": {"ecosystem": "plain", "package": "chunky", "version": "1.2.3", "day": 1, "requires": []}}
     # same key + same body replays the first response (also over chunked encoding)
     assert _chunked_post("/releases", FEED, body) == (s, b)
     err(call("POST", "/releases", FEED, {"package": "chunky", "version": "1.2.3", "day": 2}),

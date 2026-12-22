@@ -71,3 +71,28 @@ The worst §2-legal case measured is 180,000 open exposures with 1000 slots, at 
 - On world_2 the mean score against the baseline is 59.6 over 10 fresh seeds, every seed
   better. At the largest sizes it is 72.7.
 - Speed: 0.143 s at 180k exposures. Details and per-seed rows are in `notes/stage-2/X3.md`.
+
+## Planner at stage 3 (Y2)
+- `build_plan(..., frozen, requires)` takes `requires` as `State.requires`
+  (`{(pkg, key): (Requirement, ...)}`). `None` or `{}` gives the stage-2 behaviour.
+- Rule 3 in both directions:
+  - `_Ctx.broken(moves)` checks a set of moves carried out together.
+  - `_Ctx.joins(base, pkg, key)` checks one added move incrementally.
+  - Both agree with `requires.check_upgrade_set` on 20k fuzzed cases.
+- Sets: a capped DFS mends the first broken requirement. It moves the required package into the
+  range, or moves the requirer to a newer release.
+- `baseline` is the stage-3 starting policy:
+  - Walk the list, and walk again after any addition.
+  - When a walk adds nothing, add a set with the fewest upgrades (iterative deepening) for the
+    first exposure that one closes.
+  - A failed try is retried only after something it depends on has changed.
+- `lookahead` (the default) is stage 2's value-per-slot greedy under rule 3:
+  - Shared classes are limited to the versions their users' ranges allow.
+  - Set candidates are built for pairs whose best single move breaks rule 3, most valuable first,
+    with a bounded node budget.
+  - Then come the S21 free joins and an exact rule-4 set search while slots are left.
+  - After 0.1 s, optional work stops: set candidates and lazy re-scoring. The fill always runs.
+- On world_3 (10 fresh seeds per profile), every seed beats the baseline. Mean scores: standard
+  68.4, shared 70.3, staggered 71.8. The slowest plan took 0.026 s.
+- At max volume with requirements (52k exposures): lookahead takes about 0.13–0.16 s.
+- Details are in `notes/stage-3/Y2.md`.
