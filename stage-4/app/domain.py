@@ -33,6 +33,15 @@ def fix_by(opened_day, severity):
 
 
 # ---------------------------------------------------------------------------------------------- mutations
+def _seq(state, seq, day=None):
+    if day is not None and day > state.day:
+        state.day = day
+    if seq is None:
+        state.seq += 1
+        return state.seq
+    return seq
+
+
 def apply_release(state, eco, package, key, text, day, requires=()):
     rel = state.releases.setdefault((eco, package), {})
     if key in rel:
@@ -54,7 +63,8 @@ def add_advisory(state, advisory_id, eco, package, ranges, severity, likelihood,
     return adv
 
 
-def apply_advisory(state, advisory_id, eco, package, ranges, severity, likelihood, day, seq):
+def apply_advisory(state, advisory_id, eco, package, ranges, severity, likelihood, day, seq=None):
+    seq = _seq(state, seq, day)
     if advisory_id in state.advisories:
         raise DomainError(409, "already_exists", "advisory exists")
     return advisory_view(add_advisory(state, advisory_id, eco, package, ranges, severity, likelihood, day, seq))
@@ -69,7 +79,8 @@ def _live(state, advisory_id):
     return adv
 
 
-def apply_amendment(state, advisory_id, ranges, severity, day, seq):
+def apply_amendment(state, advisory_id, ranges, severity, day, seq=None):
+    seq = _seq(state, seq, day)
     adv = _live(state, advisory_id)
     if ranges is not None:
         adv.ranges = list(ranges)
@@ -81,14 +92,16 @@ def apply_amendment(state, advisory_id, ranges, severity, day, seq):
     return advisory_view(adv)
 
 
-def apply_withdrawal(state, advisory_id, day, seq):
+def apply_withdrawal(state, advisory_id, day, seq=None):
+    seq = _seq(state, seq, day)
     adv = _live(state, advisory_id)
     adv.withdrawn_day = day
     adv.cov.append((day, seq, None))
     return advisory_view(adv)
 
 
-def apply_exploited(state, advisory_id, day, since, seq):
+def apply_exploited(state, advisory_id, day, since=None, seq=None):
+    seq = _seq(state, seq, day)
     adv = _live(state, advisory_id)
     if adv.exploited_day is not None:
         raise DomainError(409, "already_exploited", "already exploited")
@@ -133,7 +146,8 @@ def build_pkgchg(scans):
     return out
 
 
-def apply_scan(state, deployment_id, packages, day, seq):
+def apply_scan(state, deployment_id, packages, day, seq=None):
+    seq = _seq(state, seq, day)
     """packages: list of (eco, name, key, text)."""
     dep = state.deployments.get(deployment_id)
     if dep is None:
@@ -147,7 +161,8 @@ def apply_scan(state, deployment_id, packages, day, seq):
     return deployment_view(state, deployment_id)
 
 
-def apply_change(state, deployment_id, day, criticality, windows, seq):
+def apply_change(state, deployment_id, day, criticality=None, windows=None, seq=None):
+    seq = _seq(state, seq, day)
     dep = state.deployments.get(deployment_id)
     if dep is None:
         raise DomainError(404, "not_found", "unknown deployment")
@@ -160,7 +175,8 @@ def apply_change(state, deployment_id, day, criticality, windows, seq):
     return deployment_view(state, deployment_id)
 
 
-def apply_acceptance(state, deployment_id, advisory_id, frm, until, seq):
+def apply_acceptance(state, deployment_id, advisory_id, frm, until, seq=None):
+    seq = _seq(state, seq, frm)
     state.acceptances.append((deployment_id, advisory_id, frm, until, seq))
     state.acc_by.setdefault((deployment_id, advisory_id), []).append((frm, until, seq))
     return {"deployment_id": deployment_id, "advisory_id": advisory_id, "from": frm, "until": until}
