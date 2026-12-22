@@ -278,9 +278,9 @@ def test_U3_withdrawn_check_is_made_before_already_exploited_and_before_publicat
     flag(day=6)
     withdraw(day=7)
     err(call("POST", "/advisories/A1/exploited", FEED, {"day": 8}), 409, "withdrawn")
-    adv("B1", day=5)
-    withdraw("B1", day=7)
-    err(call("POST", "/advisories/B1/exploited", FEED, {"day": 8, "since": 1}), 409, "withdrawn")
+    adv("B1", day=8)
+    withdraw("B1", day=9)
+    err(call("POST", "/advisories/B1/exploited", FEED, {"day": 10, "since": 1}), 409, "withdrawn")
 
 
 # ---------------------------------------------------------------- severity by the day read (U10)
@@ -541,7 +541,7 @@ def test_U14_late_scan_of_one_deployment_leaves_the_others_alone():
 
 def test_U16_unknown_release_is_checked_against_all_releases_accepted_so_far():
     late_world(30)
-    call("POST", "/releases", FEED, {"package": "newpkg", "version": "1.0.0", "day": 28})
+    assert call("POST", "/releases", FEED, {"package": "newpkg", "version": "1.0.0", "day": 30})[0] == 201
     scan(pkg="newpkg", ver="1.0.0", day=18)                        # accepted although the release is dated later
     err(call("POST", "/deployments/d1/scans", SCAN, {"day": 20, "packages": [{"package": "newpkg", "version": "9.9.9"}]}),
         409, "unknown_release")
@@ -627,9 +627,9 @@ def test_U9_advisory_covers_nothing_before_its_publication_even_for_a_late_scan(
 def test_U8_ranges_of_the_amendment_apply_from_the_amendment_not_to_earlier_moments():
     late_world(10)
     scan(ver="1.1.0", day=3)
-    amend(day=6, ranges=[rng("1.1.0", "1.2.0")])                   # now covers 1.1.0
-    assert view(exps()) == [("d1", 6, 36, "1.1.0")]
-    assert at(5) == [] and len(at(6)) == 1
+    amend(day=10, ranges=[rng("1.1.0", "1.2.0")])                  # now covers 1.1.0
+    assert view(exps()) == [("d1", 10, 40, "1.1.0")]
+    assert at(9) == [] and len(at(10)) == 1
 
 
 # ================================================================ U17-U19 `known`
@@ -671,8 +671,9 @@ def test_U18_known_excludes_amendments_flags_and_changes_made_after_the_cut():
     assert [e["exploited"] for e in k(21, 27)] == [False, False]            # since 22: not yet exploited on day 21
     assert ks(27, 27) == {"day": 27, "open_exposures": 2, "overdue": 0, "exploited_open": 2,
                           "risk": (3 + 5) * 95 * 10}                         # amended severity 95, d1 crit 3 still
-    assert ks(28, 28) == {"day": 28, "open_exposures": 2, "overdue": 0, "exploited_open": 2,
-                          "risk": (4 + 5) * 95 * 10}
+    # day 28: d1 (opened 20, severity 95, fix_by 27) is overdue, d3 (opened 21, fix_by 28) is not
+    assert ks(28, 28) == {"day": 28, "open_exposures": 2, "overdue": 1, "exploited_open": 2,
+                          "risk": 4 * 95 * 10 * 5 + 5 * 95 * 10}
     assert ks(27, 28)["risk"] == (3 + 5) * 95 * 10                           # criticality as of day 27 is still 3
     assert ks(26, 27)["risk"] == (3 + 5) * 95 * 10                           # severity 95 (amended day 26), exploited 22
 
@@ -713,7 +714,7 @@ def test_U18_rejected_requests_do_not_cut_the_prefix():
     world()
     adv(ranges=[rng("1.0.0", "1.1.0")], sev=75, day=1)
     tick(20)
-    err(call("POST", "/deployments/d1/scans", SCAN, {"day": 27, "packages": [{"package": "nope", "version": "1"}]}),
+    err(call("POST", "/deployments/d1/scans", SCAN, {"day": 27, "packages": [{"package": "nope", "version": "1.0.0"}]}),
         409, "unknown_release")
     err(call("POST", "/releases", FEED, {"package": "bad", "day": 27}), 422, "validation_failed")
     scan("d1", ver="1.0.0", day=18)                                          # accepted after the rejected ones
@@ -758,7 +759,8 @@ def test_U17_known_bounds_and_requires_as_of(path):
 
 def test_U34_known_is_not_accepted_on_the_deployment_and_summary_is_ops_only():
     known_world()
-    err(call("GET", "/deployments/d1?as_of=22&known=25", OPS), 422, "validation_failed")
+    r = call("GET", "/deployments/d1?as_of=22&known=25", OPS)                   # ruled: ignored on deployments
+    assert r == call("GET", "/deployments/d1?as_of=22", OPS) and r[0] == 200
     assert call("GET", "/summary?as_of=22&known=25", T1)[0] == 403
 
 
@@ -797,7 +799,7 @@ def test_U20_acceptance_shape_and_it_raises_the_highest_day():
     s, b = accept()
     assert s == 201 and b == {"acceptance": {"deployment_id": "d1", "advisory_id": "A1", "from": 12, "until": 40}}
     assert summ()["day"] == 12
-    assert accept("d1", until=12, day=13)[1]["acceptance"] == {"deployment_id": "d1", "advisory_id": "A1",
+    assert accept("d1", until=13, day=13)[1]["acceptance"] == {"deployment_id": "d1", "advisory_id": "A1",
                                                                 "from": 13, "until": 13}
 
 
@@ -947,37 +949,40 @@ def plan(day, slots):
 
 
 def planned(b):
-    return sorted((u["deployment_id"], u["package"], u["version"]) for u in b["plan"]["upgrades"])
+    """(deployment, package) of each upgrade; every version must close A1 (1.1.0 or newer, never 1.0.0)."""
+    for u in b["plan"]["upgrades"]:
+        assert u["version"] in ("1.1.0", "1.2.0", "1.3.0"), u
+    return sorted((u["deployment_id"], u["package"]) for u in b["plan"]["upgrades"])
 
 
 def test_U24_an_accepted_exposure_gets_no_upgrade_on_the_plans_day():
     acc_world()
     accept("d1", day=5, until=9)
     s, b = plan(6, 5)
-    assert s == 201 and planned(b) == [("d3", "libz", "1.1.0")]
+    assert s == 201 and planned(b) == [("d3", "libz")]
 
 
 def test_U24_not_accepted_on_the_plan_day_is_planned_normally():
     acc_world()
     accept("d1", day=5, until=9)
     s, b = plan(10, 5)                                                           # acceptance ended on day 9
-    assert s == 201 and planned(b) == [("d1", "libz", "1.1.0"), ("d3", "libz", "1.1.0")]
+    assert s == 201 and planned(b) == [("d1", "libz"), ("d3", "libz")]
 
 
 def test_U24_acceptance_boundaries_on_the_plans_day_are_inclusive():
     acc_world()
     accept("d1", day=5, until=9)
     s, b = plan(9, 5)
-    assert planned(b) == [("d3", "libz", "1.1.0")]
+    assert planned(b) == [("d3", "libz")]
 
 
 def test_U24_fewer_slots_than_needed_are_not_spent_on_accepted_exposures():
     acc_world()
     accept("d1", day=5, until=20)
     s, b = plan(6, 1)
-    assert planned(b) == [("d3", "libz", "1.1.0")]                               # the single slot goes to d3
+    assert planned(b) == [("d3", "libz")]                               # the single slot goes to d3
     accept("d3", token=T2, day=6, until=20)
-    s, b = plan(6, 3)
+    s, b = plan(7, 3)                                                            # one plan per day
     assert s == 201 and planned(b) == []                                         # nothing left to close
 
 
@@ -992,12 +997,12 @@ def test_U24_acceptance_does_not_stop_an_upgrade_that_a_later_scan_applies():
 def test_U25_an_upgrade_not_carried_out_changes_nothing_and_can_be_planned_again():
     acc_world()
     s, b = plan(5, 5)
-    assert planned(b) == [("d1", "libz", "1.1.0"), ("d3", "libz", "1.1.0")]
+    assert planned(b) == [("d1", "libz"), ("d3", "libz")]
     scan("d1", ver="1.0.0", day=5)                                               # team failed: still 1.0.0
     scan("d3", ver="1.1.0", day=5)                                               # this one succeeded
     assert [e["deployment_id"] for e in exps()] == ["d1"] and by_dep(exps())["d1"]["opened_day"] == 2
     s, b = plan(6, 5)
-    assert s == 201 and planned(b) == [("d1", "libz", "1.1.0")]
+    assert s == 201 and planned(b) == [("d1", "libz")]
 
 
 # ================================================================ rich history, export v4, restart
@@ -1331,12 +1336,12 @@ def test_U30_volume_every_new_operation_stays_under_a_second():
     for i in range(ndep):
         assert call("POST", f"/deployments/v{i}/scans", SCAN, scan_body(i, 0))[0] == 200
     for k_ in range(nadv):
-        day = 1 + k_ * 100 // nadv
+        day = 1 + k_ * 60 // nadv
         r = call("POST", "/advisories", FEED, {"advisory_id": f"V{k_}", "package": f"pk{k_ % npk:03d}",
                                                "ranges": [rng("1.0.0", f"1.0.{5 + k_ % 20}")],
                                                "severity": 20 + k_ % 80, "likelihood": 1, "day": day})
         assert r[0] == 201, r
-    for d in (60, 110, 160):
+    for d in (70, 110, 160):
         for i in range(0, ndep, 3):
             assert call("POST", f"/deployments/v{i}/scans", SCAN, scan_body(i, d, shift=d))[0] == 200
     tick(days)

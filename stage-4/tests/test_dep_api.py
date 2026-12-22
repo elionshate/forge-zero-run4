@@ -283,7 +283,7 @@ def test_T4_every_exposure_has_via_list_of_strings():
     e = exps()[0]
     assert e["via"] == ["libz"]
     assert set(e) == {"deployment_id", "advisory_id", "ecosystem", "package", "version", "via", "opened_day",
-                      "fix_by", "exploited", "overdue"}
+                      "fix_by", "exploited", "overdue", "accepted_until"}
 
 
 def test_T4_top_level_package_reaches_itself_only():
@@ -1105,9 +1105,9 @@ def test_T15_as_of_exposures_keep_the_ecosystem_ordering_and_fields():
     timeline()
     e = ex_asof(10)[0]
     assert list(e) == ["deployment_id", "advisory_id", "ecosystem", "package", "version", "via", "opened_day",
-                       "fix_by", "exploited", "overdue"] or set(e) == {
+                       "fix_by", "exploited", "overdue", "accepted_until"] or set(e) == {
         "deployment_id", "advisory_id", "ecosystem", "package", "version", "via", "opened_day", "fix_by",
-        "exploited", "overdue"}
+        "exploited", "overdue", "accepted_until"}
 
 
 # ================================================================ T8 policy and T14 volume (gap tests)

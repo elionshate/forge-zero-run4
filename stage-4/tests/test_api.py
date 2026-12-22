@@ -361,10 +361,10 @@ def test_R19_D2_version_change_inside_range_keeps_opened_day():
 
 def test_R19_stale_scan_409_changes_nothing_equal_day_ok():
     libz_world()
-    scan("d1", [("libz", "1.0.0")], 10)
-    err(call("POST", "/deployments/d1/scans", SCAN, {"day": 9, "packages": []}), 409, "stale_time")
+    scan("d1", [("libz", "1.0.0")], 20)
+    err(call("POST", "/deployments/d1/scans", SCAN, {"day": 5, "packages": []}), 409, "stale_time")   # > 14 below
     assert call("GET", "/deployments/d1", OPS)[1]["deployment"]["packages"] != []
-    assert call("POST", "/deployments/d1/scans", SCAN, {"day": 10, "packages": []})[0] == 200
+    assert call("POST", "/deployments/d1/scans", SCAN, {"day": 20, "packages": []})[0] == 200
 
 
 # ---------------------------------------------------------------- R20 GET deployment (§8)
@@ -674,10 +674,10 @@ def test_R7_validation_before_stale():
 
 
 def test_R7_stale_before_state_conflicts():
-    release("a", "1.0.0", day=10)
+    release("a", "1.0.0", day=30)
     err(call("POST", "/releases", FEED, {"package": "a", "version": "1.0.0", "day": 1}),
         409, "stale_time")
-    advisory("A1", "a", [rng(None, None)], day=10)
+    advisory("A1", "a", [rng(None, None)], day=30)
     err(call("POST", "/advisories", FEED, dict(ADV, advisory_id="A1", day=1)), 409, "stale_time")
     err(call("POST", "/deployments/d1/scans", SCAN,
              {"day": 1, "packages": [{"package": "zz", "version": "1.0.0"}]}), 409, "stale_time")
