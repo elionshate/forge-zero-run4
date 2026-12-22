@@ -623,3 +623,371 @@ def test_U8_ranges_of_the_amendment_apply_from_the_amendment_not_to_earlier_mome
     amend(day=6, ranges=[rng("1.1.0", "1.2.0")])                   # now covers 1.1.0
     assert view(exps()) == [("d1", 6, 36, "1.1.0")]
     assert at(5) == [] and len(at(6)) == 1
+
+
+# ================================================================ U17-U19 `known`
+def known_world():
+    """Accepted order (highest day after each step in brackets):
+    s1 scan d1 day 20 [20]; s2 release day 25 [25]; s3 LATE scan d3 day 21 [25]; s4 amendment day 26 [26];
+    s5 flag day 27 since 22 [27]; s6 criticality change d1 day 28 [28]."""
+    world()
+    adv(ranges=[rng("1.0.0", "1.1.0")], sev=75, day=1)
+    scan("d1", ver="1.0.0", day=20)
+    tick(25)
+    scan("d3", ver="1.0.0", day=21)
+    amend(day=26, severity=95)
+    flag(day=27, since=22)
+    assert call("POST", "/deployments/d1/changes", OPS, {"day": 28, "criticality": 4})[0] == 200
+
+
+def k(as_of, known, extra=""):
+    return exps(f"?as_of={as_of}&known={known}{extra}")
+
+
+def ks(as_of, known):
+    return summ(f"?as_of={as_of}&known={known}")
+
+
+def test_U18_known_excludes_late_scans_accepted_after_a_later_day_request():
+    known_world()
+    assert [e["deployment_id"] for e in at(22)] == ["d1", "d3"]            # as known now
+    assert view(k(22, 24)) == [("d1", 20, 50, "1.0.0")]                      # s2 (day 25) cut the prefix: s3 excluded
+    assert sorted(view(k(22, 25))) == [("d1", 20, 50, "1.0.0"), ("d3", 21, 51, "1.0.0")]
+    assert ks(22, 24) == {"day": 22, "open_exposures": 1, "overdue": 0, "exploited_open": 0, "risk": 3 * 75}
+    assert ks(22, 25) == {"day": 22, "open_exposures": 2, "overdue": 0, "exploited_open": 0, "risk": 8 * 75}
+
+
+def test_U18_known_excludes_amendments_flags_and_changes_made_after_the_cut():
+    known_world()
+    assert [e["exploited"] for e in k(22, 26)] == [False, False]             # flag (day 27) not yet made
+    assert [e["exploited"] for e in k(22, 27)] == [True, True]               # since 22 reaches back
+    assert [e["exploited"] for e in k(21, 27)] == [False, False]            # since 22: not yet exploited on day 21
+    assert ks(27, 27) == {"day": 27, "open_exposures": 2, "overdue": 0, "exploited_open": 2,
+                          "risk": (3 + 5) * 95 * 10}                         # amended severity 95, d1 crit 3 still
+    assert ks(28, 28) == {"day": 28, "open_exposures": 2, "overdue": 0, "exploited_open": 2,
+                          "risk": (4 + 5) * 95 * 10}
+    assert ks(27, 28)["risk"] == (3 + 5) * 95 * 10                           # criticality as of day 27 is still 3
+    assert ks(26, 27)["risk"] == (3 + 5) * 95 * 10                           # severity 95 (amended day 26), exploited 22
+
+
+def test_U18_known_cuts_exactly_at_the_first_request_with_a_later_day():
+    known_world()
+    # as_of 26 known 26: amendment (day 26) is inside the prefix, the flag (day 27) is not
+    assert ks(26, 26) == {"day": 26, "open_exposures": 2, "overdue": 0, "exploited_open": 0, "risk": 8 * 95}
+
+
+def test_U18_known_equal_to_highest_day_is_the_plain_as_of_view():
+    known_world()
+    for as_of in (0, 20, 22, 25, 27, 28):
+        assert k(as_of, 28) == at(as_of)
+        assert ks(as_of, 28) == summ(f"?as_of={as_of}")
+    assert k(28, 28) == exps()
+
+
+def test_U18_known_reads_do_not_change_anything():
+    known_world()
+    before = (exps(), summ(), at(22))
+    for known in (22, 25, 28):
+        k(22, known)
+        ks(22, known)
+    assert (exps(), summ(), at(22)) == before
+
+
+def test_U18_known_applies_the_other_exposure_parameters():
+    known_world()
+    assert [e["deployment_id"] for e in k(22, 25, "&deployment_id=d3")] == ["d3"]
+    assert k(22, 24, "&deployment_id=d3") == []
+    assert len(k(22, 25, "&limit=1")) == 1
+    assert k(22, 25, "&ecosystem=plain") == k(22, 25)
+    assert k(22, 25, "&ecosystem=wren") == []
+
+
+def test_U18_rejected_requests_do_not_cut_the_prefix():
+    world()
+    adv(ranges=[rng("1.0.0", "1.1.0")], sev=75, day=1)
+    tick(20)
+    err(call("POST", "/deployments/d1/scans", SCAN, {"day": 27, "packages": [{"package": "nope", "version": "1"}]}),
+        409, "unknown_release")
+    err(call("POST", "/releases", FEED, {"package": "bad", "day": 27}), 422, "validation_failed")
+    scan("d1", ver="1.0.0", day=18)                                          # accepted after the rejected ones
+    assert view(k(19, 20)) == [("d1", 18, 48, "1.0.0")]
+
+
+def test_U18_known_includes_late_acceptances_of_the_requests_before_the_cut_only():
+    world()
+    adv(ranges=[rng("1.0.0", "1.1.0")], sev=95, day=1)
+    scan("d1", ver="1.0.0", day=5)
+    tick(10)
+    call("POST", "/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "A1", "until": 30, "day": 10})
+    tick(12)
+    assert k(10, 10)[0]["accepted_until"] == 30 and k(10, 11)[0]["accepted_until"] == 30
+    assert k(9, 10)[0]["accepted_until"] is None                              # acceptance covers day 10 on
+    assert at(10)[0]["accepted_until"] == 30
+    assert k(10, 12)[0]["accepted_until"] == 30
+
+
+def test_U18_known_below_the_late_scan_day_cut_keeps_the_past_as_it_was_known():
+    world()
+    adv(ranges=[rng("1.0.0", "1.1.0")], sev=75, day=1)
+    scan("d1", ver="1.1.0", day=10)
+    tick(20)
+    scan("d1", ver="1.0.0", day=11)                                           # accepted late (after day 20 request)
+    assert view(at(12)) == [("d1", 11, 41, "1.0.0")]
+    assert k(12, 12) == [] and k(12, 19) == []                               # the late scan came after day 20's request
+    assert k(12, 20) == at(12)
+
+
+@pytest.mark.parametrize("path", ["/exposures", "/summary"])
+def test_U17_known_bounds_and_requires_as_of(path):
+    known_world()
+    ok = call("GET", f"{path}?as_of=22&known=22", OPS)
+    assert ok[0] == 200
+    assert call("GET", f"{path}?as_of=22&known=28", OPS)[0] == 200
+    for qs in ["as_of=22&known=21", "as_of=22&known=29", "known=22", "as_of=22&known=", "as_of=22&known=x",
+               "as_of=22&known=22&known=23", "as_of=22&known=-1", "as_of=22&known=1.5", "as_of=22&known=%2B25"]:
+        err(call("GET", f"{path}?{qs}", OPS), 422, "validation_failed")
+    err(call("GET", f"{path}?as_of=99&known=99", OPS), 422, "validation_failed")      # as_of first
+
+
+def test_U34_known_is_not_accepted_on_the_deployment_and_summary_is_ops_only():
+    known_world()
+    err(call("GET", "/deployments/d1?as_of=22&known=25", OPS), 422, "validation_failed")
+    assert call("GET", "/summary?as_of=22&known=25", T1)[0] == 403
+
+
+def test_U17_team_view_with_known():
+    known_world()
+    r = call("GET", "/exposures?as_of=22&known=25", T2)
+    assert r[0] == 200 and [e["deployment_id"] for e in r[1]["exposures"]] == ["d3"]
+    r = call("GET", "/exposures?as_of=22&known=24", T2)
+    assert r[0] == 200 and r[1]["exposures"] == []
+
+
+# ================================================================ U20-U24, U35, U36 accepted risk
+def acc_world():
+    """A1 severity 95 (7 days) covers libz 1.0.0; d1 (t1, crit 3) and d3 (t2, crit 5) run it since day 2."""
+    world([{"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": list(range(7))},
+           {"deployment_id": "d2", "team_id": "t1", "criticality": 2, "windows": list(range(7))},
+           {"deployment_id": "d3", "team_id": "t2", "criticality": 5, "windows": list(range(7))}])
+    adv(ranges=[rng("1.0.0", "1.1.0")], sev=95, day=1)
+    scan("d1", ver="1.0.0", day=2)
+    scan("d3", ver="1.0.0", day=2)
+
+
+def accept(dep="d1", aid="A1", until=40, day=12, token=OPS, expect=201, key="auto"):
+    r = call("POST", "/acceptances", token, {"deployment_id": dep, "advisory_id": aid, "until": until, "day": day},
+             key=key)
+    assert r[0] == expect, r
+    return r
+
+
+def by_dep(es):
+    return {e["deployment_id"]: e for e in es}
+
+
+def test_U20_acceptance_shape_and_it_raises_the_highest_day():
+    acc_world()
+    s, b = accept()
+    assert s == 201 and b == {"acceptance": {"deployment_id": "d1", "advisory_id": "A1", "from": 12, "until": 40}}
+    assert summ()["day"] == 12
+    assert accept("d1", until=12, day=13)[1]["acceptance"] == {"deployment_id": "d1", "advisory_id": "A1",
+                                                                "from": 13, "until": 13}
+
+
+def test_U20_team_may_accept_own_deployment_ops_any_and_other_callers_are_forbidden():
+    acc_world()
+    accept("d1", token=T1, day=3)
+    accept("d3", token=T2, day=3)
+    accept("d3", token=OPS, day=4)
+    for tok in (FEED, SCAN):
+        err(call("POST", "/acceptances", tok, {"deployment_id": "d1", "advisory_id": "A1", "until": 9, "day": 5}),
+            403, "forbidden")
+    err(call("POST", "/acceptances", None, {"deployment_id": "d1", "advisory_id": "A1", "until": 9, "day": 5}),
+        401, "unauthenticated")
+
+
+def test_U21_unknown_or_foreign_deployment_is_404_and_comes_before_not_exposed():
+    acc_world()
+    err(call("POST", "/acceptances", T1, {"deployment_id": "d3", "advisory_id": "A1", "until": 9, "day": 5}),
+        404, "not_found")
+    err(call("POST", "/acceptances", T1, {"deployment_id": "zz", "advisory_id": "A1", "until": 9, "day": 5}),
+        404, "not_found")
+    err(call("POST", "/acceptances", OPS, {"deployment_id": "zz", "advisory_id": "ZZ", "until": 9, "day": 5}),
+        404, "not_found")
+    err(call("POST", "/acceptances", T2, {"deployment_id": "d1", "advisory_id": "ZZ", "until": 9, "day": 5}),
+        404, "not_found")                                                       # foreign deployment hides the rest
+    assert summ()["day"] == 2
+
+
+def test_U21_not_exposed_unknown_advisory_closed_exposure_and_no_exposure():
+    acc_world()
+    err(call("POST", "/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "ZZ", "until": 9, "day": 5}),
+        409, "not_exposed")
+    err(call("POST", "/acceptances", OPS, {"deployment_id": "d2", "advisory_id": "A1", "until": 9, "day": 5}),
+        409, "not_exposed")                                                     # d2 runs nothing
+    scan("d1", ver="1.1.0", day=6)
+    err(call("POST", "/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "A1", "until": 9, "day": 6}),
+        409, "not_exposed")
+    assert summ()["day"] == 6                                                    # failed requests raise nothing
+
+
+def test_U36_withdrawn_advisory_gives_not_exposed():
+    acc_world()
+    withdraw(day=5)
+    err(call("POST", "/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "A1", "until": 9, "day": 6}),
+        409, "not_exposed")
+
+
+def test_U21_stale_time_comes_before_not_exposed():
+    acc_world()
+    tick(10)
+    err(call("POST", "/acceptances", OPS, {"deployment_id": "d2", "advisory_id": "A1", "until": 20, "day": 5}),
+        409, "stale_time")
+
+
+def test_U20_acceptance_idempotency():
+    acc_world()
+    r1 = accept(key="acc-k1")
+    assert call("POST", "/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "A1", "until": 40, "day": 12},
+                key="acc-k1") == r1
+    err(call("POST", "/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "A1", "until": 41, "day": 12},
+             key="acc-k1"), 409, "idempotency_key_reuse")
+    withdraw(day=13)
+    assert call("POST", "/acceptances", OPS, {"deployment_id": "d1", "advisory_id": "A1", "until": 40, "day": 12},
+                key="acc-k1") == r1                                              # replay precedes the state check
+
+
+def test_U22_accepted_until_overdue_and_weight_by_day_read():
+    acc_world()
+    accept(until=40, day=12)
+    e = by_dep(exps())
+    assert e["d1"]["accepted_until"] == 40 and e["d1"]["overdue"] is False
+    assert e["d3"]["accepted_until"] is None and e["d3"]["overdue"] is True
+    assert summ() == {"day": 12, "open_exposures": 2, "overdue": 1, "exploited_open": 0, "risk": 5 * 95 * 5}
+    a11 = by_dep(at(11))
+    assert a11["d1"]["accepted_until"] is None and a11["d1"]["overdue"] is True
+    assert summ("?as_of=11") == {"day": 11, "open_exposures": 2, "overdue": 2, "exploited_open": 0,
+                                 "risk": (3 + 5) * 95 * 5}
+    assert by_dep(at(9))["d1"]["overdue"] is False and by_dep(at(9))["d1"]["accepted_until"] is None
+
+
+def test_U22_acceptance_covers_from_to_until_inclusive_and_expires():
+    acc_world()
+    accept(until=14, day=12)
+    tick(20)
+    for d, want in [(11, None), (12, 14), (13, 14), (14, 14), (15, None), (20, None)]:
+        assert by_dep(at(d))["d1"]["accepted_until"] == want, d
+        assert by_dep(at(d))["d1"]["overdue"] is (want is None), d
+    assert by_dep(exps())["d1"]["accepted_until"] is None and by_dep(exps())["d1"]["overdue"] is True
+    assert summ("?as_of=14")["overdue"] == 1 and summ("?as_of=15")["overdue"] == 2
+
+
+def test_U35_accepted_exposure_stays_open_and_exploited_counts_but_risk_and_overdue_exclude_it():
+    acc_world()
+    flag(day=3)
+    accept(until=40, day=12)
+    e = by_dep(exps())
+    assert e["d1"]["exploited"] is True and e["d1"]["overdue"] is False
+    assert summ() == {"day": 12, "open_exposures": 2, "overdue": 1, "exploited_open": 2,
+                      "risk": 5 * 95 * 10 * 5}
+    accept("d3", token=T2, day=12, until=12)
+    assert summ() == {"day": 12, "open_exposures": 2, "overdue": 0, "exploited_open": 2, "risk": 0}
+    assert len(exps()) == 2                                                      # an acceptance never closes it
+
+
+def test_U36_several_acceptances_highest_until_among_those_covering_the_day():
+    acc_world()
+    accept(until=20, day=5)
+    accept(until=50, day=8)
+    accept(until=10, day=9)
+    tick(15)
+    assert by_dep(at(6))["d1"]["accepted_until"] == 20
+    assert by_dep(at(8))["d1"]["accepted_until"] == 50
+    assert by_dep(at(9))["d1"]["accepted_until"] == 50
+    assert by_dep(exps())["d1"]["accepted_until"] == 50
+    assert by_dep(at(4))["d1"]["accepted_until"] is None
+
+
+def test_U23_acceptance_belongs_to_the_pair_and_covers_a_later_exposure_instance():
+    acc_world()
+    accept(until=40, day=5)
+    scan("d1", ver="1.1.0", day=8)                                               # closes
+    scan("d1", ver="1.0.0", day=10)                                              # new exposure, new opened_day
+    e = by_dep(exps())["d1"]
+    assert e["opened_day"] == 10 and e["accepted_until"] == 40 and e["overdue"] is False
+    assert by_dep(at(9)).get("d1") is None
+
+
+def test_U22_exposure_reads_always_carry_accepted_until_and_team_views_too():
+    acc_world()
+    assert all("accepted_until" in e and e["accepted_until"] is None for e in exps())
+    accept("d1", token=T1, day=4, until=9)
+    r = call("GET", "/exposures", T1)
+    assert [(e["deployment_id"], e["accepted_until"]) for e in r[1]["exposures"]] == [("d1", 9)]
+    r = call("GET", "/exposures", T2)
+    assert [(e["deployment_id"], e["accepted_until"]) for e in r[1]["exposures"]] == [("d3", None)]
+
+
+def test_U22_acceptance_in_the_future_reaches_back_in_no_way():
+    acc_world()
+    accept(until=40, day=12)
+    assert by_dep(at(11))["d1"]["overdue"] is True and by_dep(at(2))["d1"]["accepted_until"] is None
+
+
+# ---------------------------------------------------------------- U24 rule 4 and the starting policy
+def plan(day, slots):
+    return call("POST", "/plans", OPS, {"day": day, "slots": slots})
+
+
+def planned(b):
+    return sorted((u["deployment_id"], u["package"], u["version"]) for u in b["plan"]["upgrades"])
+
+
+def test_U24_an_accepted_exposure_gets_no_upgrade_on_the_plans_day():
+    acc_world()
+    accept("d1", day=5, until=9)
+    s, b = plan(6, 5)
+    assert s == 201 and planned(b) == [("d3", "libz", "1.1.0")]
+
+
+def test_U24_not_accepted_on_the_plan_day_is_planned_normally():
+    acc_world()
+    accept("d1", day=5, until=9)
+    s, b = plan(10, 5)                                                           # acceptance ended on day 9
+    assert s == 201 and planned(b) == [("d1", "libz", "1.1.0"), ("d3", "libz", "1.1.0")]
+
+
+def test_U24_acceptance_boundaries_on_the_plans_day_are_inclusive():
+    acc_world()
+    accept("d1", day=5, until=9)
+    s, b = plan(9, 5)
+    assert planned(b) == [("d3", "libz", "1.1.0")]
+
+
+def test_U24_fewer_slots_than_needed_are_not_spent_on_accepted_exposures():
+    acc_world()
+    accept("d1", day=5, until=20)
+    s, b = plan(6, 1)
+    assert planned(b) == [("d3", "libz", "1.1.0")]                               # the single slot goes to d3
+    accept("d3", token=T2, day=6, until=20)
+    s, b = plan(6, 3)
+    assert s == 201 and planned(b) == []                                         # nothing left to close
+
+
+def test_U24_acceptance_does_not_stop_an_upgrade_that_a_later_scan_applies():
+    acc_world()
+    accept("d1", day=5, until=20)
+    scan("d1", ver="1.1.0", day=7)
+    assert by_dep(exps()).get("d1") is None and by_dep(exps())["d3"]["accepted_until"] is None
+
+
+# ================================================================ U25 failed upgrades
+def test_U25_an_upgrade_not_carried_out_changes_nothing_and_can_be_planned_again():
+    acc_world()
+    s, b = plan(5, 5)
+    assert planned(b) == [("d1", "libz", "1.1.0"), ("d3", "libz", "1.1.0")]
+    scan("d1", ver="1.0.0", day=5)                                               # team failed: still 1.0.0
+    scan("d3", ver="1.1.0", day=5)                                               # this one succeeded
+    assert [e["deployment_id"] for e in exps()] == ["d1"] and by_dep(exps())["d1"]["opened_day"] == 2
+    s, b = plan(6, 5)
+    assert s == 201 and planned(b) == [("d1", "libz", "1.1.0")]
