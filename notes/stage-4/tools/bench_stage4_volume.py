@@ -67,7 +67,8 @@ try:
         r = timed("POST withdrawal", "POST", f"/advisories/{a}/withdrawal", w.feed, {"day": hi})
     for a in advs[8:10]:
         r = timed("POST exploited since", "POST", f"/advisories/{a}/exploited", w.feed, {"day": hi, "since": max(0, hi - 40)})
-    timed("POST /plans", "POST", "/plans", w.ops, {"day": hi, "slots": 6})
+    r=timed("POST /plans", "POST", "/plans", w.ops, {"day": hi, "slots": 6}); print("plans", r.status_code, r.text[:150])
+    r=timed("POST /plans", "POST", "/plans", w.ops, {"day": hi+1, "slots": 6}); print("plans+1", r.status_code, r.text[:100])
     timed("GET /summary after", "GET", "/summary", w.ops)
     print(f"{'request':34} {'n':>3} {'max s':>8} {'mean s':>8}")
     worst = 0
